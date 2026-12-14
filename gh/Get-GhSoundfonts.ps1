@@ -38,60 +38,68 @@ if ($missingFonts.Count -eq 0) {
 
 Write-Host "Downloading soundfont archive from configured URL ($($missingFonts.Count) font(s) missing)"
 
-$downloadRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'flutz-gh-soundfonts'
-if (Test-Path -LiteralPath $downloadRoot) {
-    Remove-Item -Recurse -Force -LiteralPath $downloadRoot
-}
-New-Item -ItemType Directory -Force -Path $downloadRoot | Out-Null
-
-$archivePath = Join-Path $downloadRoot 'soundfonts.zip'
-
-Invoke-WebRequest `
-    -Uri $SoundfontUrl `
-    -OutFile $archivePath `
-    -Headers @{ 'User-Agent' = 'Mozilla/5.0' } `
-    -MaximumRedirection 10
-
-if (-not (Test-Path -LiteralPath $archivePath)) {
-    throw "Soundfont archive download did not produce a file at: $archivePath"
-}
-
-$stream = [System.IO.File]::OpenRead($archivePath)
+$downloadRoot = Join-Path ([System.IO.Path]::GetTempPath()) "flutz-gh-soundfonts-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $downloadRoot | Out-Null
 try {
-    $header = New-Object byte[] 4
-    $read = $stream.Read($header, 0, $header.Length)
-}
-finally {
-    $stream.Dispose()
-}
+    $archivePath = Join-Path $downloadRoot 'soundfonts.zip'
+    Invoke-WebRequest `
+        -Uri $SoundfontUrl `
+        -OutFile $archivePath `
+        -Headers @{ 'User-Agent' = 'Mozilla/5.0' } `
+        -MaximumRedirection 10
 
-if ($read -lt 4 -or $header[0] -ne 0x50 -or $header[1] -ne 0x4B) {
-    throw "Downloaded file is not a valid ZIP archive (bad magic bytes). The URL may require authentication or returned an error page."
-}
-
-$extractRoot = Join-Path $downloadRoot 'extract'
-New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
-Expand-Archive -LiteralPath $archivePath -DestinationPath $extractRoot -Force
-
-$restored = @()
-foreach ($fontName in $missingFonts) {
-    $match = Get-ChildItem -LiteralPath $extractRoot -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -ieq $fontName } |
-        Select-Object -First 1
-
-    if ($null -eq $match) {
-        Write-Warning "Font not found in downloaded archive: $fontName"
-        continue
+    $stream = [System.IO.File]::OpenRead($archivePath)
+    try {
+        $header = New-Object byte[] 4
+        $read = $stream.Read($header, 0, $header.Length)
+    }
+    finally {
+        $stream.Dispose()
     }
 
-    Copy-Item -LiteralPath $match.FullName -Destination (Join-Path $DestinationDirectory $fontName) -Force
-    $restored += $fontName
-}
+    if ($read -lt 4 -or $header[0] -ne 0x50 -or $header[1] -ne 0x4B) {
+        throw "Downloaded file is not a valid ZIP archive (bad magic bytes). The URL may require authentication or returned an error page."
+    }
 
-$stillMissing = @($RequiredFonts | Where-Object { -not (Test-Path -LiteralPath (Join-Path $DestinationDirectory $_)) })
-if ($stillMissing.Count -gt 0) {
-    $formatted = ($stillMissing | Sort-Object) -join [System.Environment]::NewLine
-    throw "Soundfont acquisition incomplete after download. Still missing:`n$formatted"
-}
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+    try {
+        $entries = @{}
+        foreach ($entry in $archive.Entries) {
+            # Use ZIP paths only for lookup, never as extraction paths.
+            $name = ($entry.FullName -split '[/\\]')[-1]
+            if ($name -notin $missingFonts) {
+                continue
+            }
+            if ($entries.ContainsKey($name)) {
+                throw "Duplicate soundfont in downloaded archive: $name"
+            }
+            if ($entry.Length -eq 0) {
+                throw "Empty soundfont in downloaded archive: $name"
+            }
+            $entries[$name] = $entry
+        }
 
-Write-Host "Acquired $($restored.Count) soundfont(s)."
+        $stillMissing = @($missingFonts | Where-Object { -not $entries.ContainsKey($_) })
+        if ($stillMissing.Count -gt 0) {
+            $formatted = ($stillMissing | Sort-Object) -join [System.Environment]::NewLine
+            throw "Soundfont acquisition incomplete after download. Still missing:`n$formatted"
+        }
+
+        foreach ($fontName in $missingFonts) {
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
+                $entries[$fontName], (Join-Path $downloadRoot $fontName))
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
+
+    foreach ($fontName in $missingFonts) {
+        Copy-Item -LiteralPath (Join-Path $downloadRoot $fontName) -Destination (Join-Path $DestinationDirectory $fontName) -Force
+    }
+
+    Write-Host "Acquired $($missingFonts.Count) soundfont(s)."
+}
+finally {
+    Remove-Item -LiteralPath $downloadRoot -Recurse -Force
+}

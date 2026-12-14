@@ -371,7 +371,9 @@ The workflow runs three jobs in parallel and then one assembly job:
   binary with `build-appimage.sh ci`.
 - **DAT**: packs the fileset once with `build/linux/scripts/build-dat.sh`. It is
   cached by the manifest, soundfont source, and the packer's crates, so a hit
-  skips both the soundfont download and the pack.
+  skips both the soundfont download and the pack. On a download, only the
+  required SoundFonts are extracted, using their expected filenames rather
+  than paths from the archive.
 - **Assembly**: `gh/package-release.sh` stages each platform's binaries once.
   It hard-links the shared DAT parts into the full variants and builds the
   archives concurrently. Every archive is then checked against its staged tree,
