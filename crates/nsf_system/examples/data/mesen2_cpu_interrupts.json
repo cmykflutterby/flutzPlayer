@@ -1,0 +1,24 @@
+{
+  "reference": "Mesen 2.1.1 native core",
+  "source_commit": "137ae7ce3bf3f539d007e2c4ef3cb3b6c97672a1",
+  "core_sha256": "65f69a7bdb25c35fdca77c9c73e71ef3e8ec233380204d94cfc0179933048c74",
+  "fixture_protocol": "Rust-driven native core; NMI flag injected while paused after the named bus operation; IRQ held through the scenario",
+  "nmi_during_brk": [
+    { "edge_cycle": 0, "first_vector": 65530 },
+    { "edge_cycle": 1, "first_vector": 65530 },
+    { "edge_cycle": 2, "first_vector": 65530 },
+    { "edge_cycle": 3, "first_vector": 65530 },
+    { "edge_cycle": 4, "first_vector": 65534 },
+    { "edge_cycle": 5, "first_vector": 65534 },
+    { "edge_cycle": 6, "first_vector": 65534 }
+  ],
+  "nmi_during_irq": [
+    { "edge_cycle": 0, "first_vector": 65530 },
+    { "edge_cycle": 1, "first_vector": 65530 },
+    { "edge_cycle": 2, "first_vector": 65530 },
+    { "edge_cycle": 3, "first_vector": 65530 },
+    { "edge_cycle": 4, "first_vector": 65534 },
+    { "edge_cycle": 5, "first_vector": 65534 },
+    { "edge_cycle": 6, "first_vector": 65534 }
+  ]
+}

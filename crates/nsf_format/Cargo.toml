@@ -1,0 +1,11 @@
+[package]
+name = "nsf_format"
+edition.workspace = true
+publish = false
+description = "Bounded NSF, NSFe and NSF2 file readers with a validated file model."
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

@@ -1,20 +1,22 @@
 use super::*;
 
-use super::*;
-
 pub(in crate::app) struct LoadedContentState {
+    pub(in crate::app) generation: u64,
     pub(in crate::app) kind: ContentKind,
     pub(in crate::app) format_id: String,
     pub(in crate::app) friendly_name: String,
     pub(in crate::app) mastering: MasteringCapability,
     pub(in crate::app) wrapped_extension: Option<String>,
     pub(in crate::app) decoded_wrapper: Option<FlutzAudioWrapper>,
+    pub(in crate::app) loop_pairs_usable: bool,
+    pub(in crate::app) loop_pair_warning: Option<String>,
     pub(in crate::app) decoded_source_path: Option<PathBuf>,
     pub(in crate::app) decoded_source_bytes: Option<Arc<[u8]>>,
 }
 
 pub(in crate::app) struct PendingDecodedAudioLoad {
     pub(in crate::app) token: u64,
+    pub(in crate::app) content_generation: u64,
     pub(in crate::app) receiver: mpsc::Receiver<DecodedAudioLoadJobResult>,
     pub(in crate::app) resume_after_load: bool,
     pub(in crate::app) playlist_entry_load: bool,
@@ -31,6 +33,7 @@ pub(in crate::app) struct DecodedAudioLoadJobResult {
     pub(in crate::app) source_bytes: Option<Arc<[u8]>>,
     pub(in crate::app) error: Option<String>,
     pub(in crate::app) error_stage: &'static str,
+    pub(in crate::app) wrapper_warnings: Vec<WrapperWarning>,
 }
 
 pub(in crate::app) fn prepare_decoded_audio_load_job(
@@ -60,6 +63,7 @@ pub(in crate::app) fn prepare_decoded_audio_load_job(
         source_bytes: None,
         error: None,
         error_stage: "prepare",
+        wrapper_warnings: Vec::new(),
     };
 
     if is_wrapped {
@@ -71,14 +75,16 @@ pub(in crate::app) fn prepare_decoded_audio_load_job(
                 return result;
             }
         };
-        let mut wrapper = match read_flutz_wrapper(&bytes) {
-            Ok(wrapper) => wrapper,
+        let report = match read_flutz_wrapper_with_report(&bytes) {
+            Ok(report) => report,
             Err(error) => {
                 result.error = Some(format!("{error}"));
                 result.error_stage = "parse";
                 return result;
             }
         };
+        let mut wrapper = report.wrapper;
+        result.wrapper_warnings = report.warnings;
         let hint_extension = Path::new(&wrapper.source.original_filename)
             .extension()
             .and_then(|ext| ext.to_str())

@@ -1,4 +1,6 @@
-use flutz_formats::{BackendKind, ContentKind, FormatDescriptor, MasteringCapability};
+use flutz_formats::{
+    BackendKind, ContentKind, FormatDescriptor, FormatRegistry, MasteringCapability,
+};
 
 pub const WAV_FORMAT: FormatDescriptor = FormatDescriptor {
     id: "wav-pcm",
@@ -23,3 +25,9 @@ pub const AIFF_FORMAT: FormatDescriptor = FormatDescriptor {
     supports_metadata: true,
     supports_looping: true,
 };
+
+pub const PCM_FORMATS: &[FormatDescriptor] = &[WAV_FORMAT, AIFF_FORMAT];
+
+pub fn register_pcm_formats(registry: &mut FormatRegistry) {
+    registry.register_many(PCM_FORMATS);
+}

@@ -98,6 +98,9 @@ impl FlutzDesktopApp {
     }
 
     pub(super) fn media_controls_duration_seconds(&self) -> f64 {
+        if let Some(metadata) = self.playback.chiptune_transport_metadata() {
+            return metadata.length_frames as f64 / f64::from(metadata.sample_rate.max(1));
+        }
         self.playback
             .decoded_transport_metadata()
             .map(|metadata| metadata.duration_seconds)

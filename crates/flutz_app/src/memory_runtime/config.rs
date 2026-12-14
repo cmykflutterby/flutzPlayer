@@ -17,10 +17,13 @@ pub enum MemoryDomain {
     RenderSnapshot,
     SoundFontDecode,
     AudioBackend,
+    ChiptuneAnalysis,
+    ChiptuneSeek,
+    DecodedStream,
 }
 
 impl MemoryDomain {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::App,
         Self::Ui,
         Self::PerfTrace,
@@ -33,6 +36,9 @@ impl MemoryDomain {
         Self::RenderSnapshot,
         Self::SoundFontDecode,
         Self::AudioBackend,
+        Self::ChiptuneAnalysis,
+        Self::ChiptuneSeek,
+        Self::DecodedStream,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -49,6 +55,9 @@ impl MemoryDomain {
             Self::RenderSnapshot => "render.snapshot",
             Self::SoundFontDecode => "soundfont.decode",
             Self::AudioBackend => "audio.backend",
+            Self::ChiptuneAnalysis => "chiptune.analysis",
+            Self::ChiptuneSeek => "chiptune.seek",
+            Self::DecodedStream => "decoded.stream",
         }
     }
 
@@ -60,6 +69,7 @@ impl MemoryDomain {
                 | Self::RenderStems
                 | Self::RenderMixer
                 | Self::AudioBackend
+                | Self::DecodedStream
         )
     }
 }

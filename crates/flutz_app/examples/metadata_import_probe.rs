@@ -95,20 +95,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("native title was not used before filename fallback".into());
     }
 
-    let title_from_filename_when_metadata_missing = decoded_project_title(
-        &TrackMetadata::default(),
-        &[],
-        "filename-fallback",
-    );
+    let title_from_filename_when_metadata_missing =
+        decoded_project_title(&TrackMetadata::default(), &[], "filename-fallback");
     if title_from_filename_when_metadata_missing != "filename-fallback" {
         return Err("filename fallback was not used when no title metadata existed".into());
     }
 
     let native_fields = merge_metadata_field_lists(
         vec![field("Artist", "OS Artist"), field("Rating", "OS Rating")],
-        vec![field("artist", "Embedded Artist"), field("Comment", "Embedded Comment")],
+        vec![
+            field("artist", "Embedded Artist"),
+            field("Comment", "Embedded Comment"),
+        ],
     );
-    if native_fields != vec![field("artist", "Embedded Artist"), field("Comment", "Embedded Comment"), field("Rating", "OS Rating")] {
+    if native_fields
+        != vec![
+            field("artist", "Embedded Artist"),
+            field("Comment", "Embedded Comment"),
+            field("Rating", "OS Rating"),
+        ]
+    {
         return Err("native/imported field de-duplication did not preserve priority order".into());
     }
 
@@ -182,7 +188,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if decoded_fmid.project.artist != "FMID Artist"
         || decoded_fmid.project.album_artist != "FMID Album Artist"
         || decoded_fmid.project.lyrics != "FMID lyrics"
-        || decoded_fmid.project.extra_fields != vec![("FMID Extra".to_owned(), "present".to_owned())]
+        || decoded_fmid.project.extra_fields
+            != vec![("FMID Extra".to_owned(), "present".to_owned())]
     {
         return Err("FMID metadata did not fully round trip".into());
     }

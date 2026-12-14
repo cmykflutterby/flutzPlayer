@@ -1,0 +1,481 @@
+diff --git a/Core/NES/APU/NesApu.cpp b/Core/NES/APU/NesApu.cpp
+index 644e257f..f1a53982 100644
+--- a/Core/NES/APU/NesApu.cpp
++++ b/Core/NES/APU/NesApu.cpp
+@@ -293,6 +293,9 @@ void NesApu::SetDmcReadBuffer(uint8_t value)
+ 
+ ApuState NesApu::GetState()
+ {
++	//flutzPlayer interop: catch the lazily evaluated APU up before its state is read
++	Run();
++
+ 	ApuState state;
+ 	state.Dmc = _dmc->GetState();
+ 	state.FrameCounter = _frameCounter->GetState();
+diff --git a/Core/NES/Mappers/Audio/Vrc6Audio.h b/Core/NES/Mappers/Audio/Vrc6Audio.h
+index 2a4e1463..90b2b45d 100644
+--- a/Core/NES/Mappers/Audio/Vrc6Audio.h
++++ b/Core/NES/Mappers/Audio/Vrc6Audio.h
+@@ -1,3 +1,4 @@
+ #pragma once
+ #include "NES/APU/BaseExpansionAudio.h"
++#include "NES/FlutzRecorder.h"
+ #include "NES/Mappers/Audio/Vrc6Pulse.h"
+@@ -75,4 +76,21 @@ public:
+ 				break;
+ 		}
+ 	}
++
++	void GetMapperStateEntries(vector<MapperStateEntry>& entries)
++	{
++		entries.push_back(MapperStateEntry("$9000-$B003", "VRC6 Audio"));
++		_pulse1.GetMapperStateEntries(entries, "$9000-$9002", "$900", "VRC6 Pulse 1");
++		_pulse2.GetMapperStateEntries(entries, "$A000-$A002", "$A00", "VRC6 Pulse 2");
++		_saw.GetMapperStateEntries(entries);
++		entries.push_back(MapperStateEntry("$9003.0", "HaltAudio", _haltAudio));
++	}
++
++	void GetFlutzState(FlutzVrc6State& state)
++	{
++		_pulse1.GetFlutzState(state.Pulse1);
++		_pulse2.GetFlutzState(state.Pulse2);
++		_saw.GetFlutzState(state.Saw);
++		state.HaltAudio = _haltAudio;
++	}
+ };
+\ No newline at end of file
+diff --git a/Core/NES/Mappers/Audio/Vrc6Pulse.h b/Core/NES/Mappers/Audio/Vrc6Pulse.h
+index 838ded27..dd74216d 100644
+--- a/Core/NES/Mappers/Audio/Vrc6Pulse.h
++++ b/Core/NES/Mappers/Audio/Vrc6Pulse.h
+@@ -70,4 +71,31 @@ public:
+ 			return _step <= _dutyCycle ? _volume : 0;
+ 		}
+ 	}
++
++	void GetMapperStateEntries(vector<MapperStateEntry>& entries, const string& address, const string& registerPrefix, const string& name)
++	{
++		entries.push_back(MapperStateEntry(address, name));
++		entries.push_back(MapperStateEntry(registerPrefix + "0.0-3", "Volume", _volume, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry(registerPrefix + "0.4-6", "DutyCycle", _dutyCycle, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry(registerPrefix + "0.7", "IgnoreDuty", _ignoreDuty));
++		entries.push_back(MapperStateEntry(registerPrefix + "1/" + registerPrefix + "2.0-3", "Frequency", _frequency, MapperStateValueType::Number16));
++		entries.push_back(MapperStateEntry(registerPrefix + "2.7", "Enabled", _enabled));
++		entries.push_back(MapperStateEntry("--", "Timer", _timer, MapperStateValueType::Number16));
++		entries.push_back(MapperStateEntry("--", "Step", _step, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("$9003.1-2", "FrequencyShift", _frequencyShift, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("--", "Output", GetVolume(), MapperStateValueType::Number8));
++	}
++
++	void GetFlutzState(FlutzVrc6PulseState& state) const
++	{
++		state.Volume = _volume;
++		state.DutyCycle = _dutyCycle;
++		state.IgnoreDuty = _ignoreDuty;
++		state.Enabled = _enabled;
++		state.Frequency = _frequency;
++		state.Timer = _timer;
++		state.Step = _step;
++		state.FrequencyShift = _frequencyShift;
++		state.Output = !_enabled ? 0 : (_ignoreDuty || _step <= _dutyCycle ? _volume : 0);
++	}
+ };
+\ No newline at end of file
+diff --git a/Core/NES/Mappers/Audio/Vrc6Saw.h b/Core/NES/Mappers/Audio/Vrc6Saw.h
+index 3565aa36..79968117 100644
+--- a/Core/NES/Mappers/Audio/Vrc6Saw.h
++++ b/Core/NES/Mappers/Audio/Vrc6Saw.h
+@@ -76,4 +77,29 @@ public:
+ 			return _accumulator >> 3;
+ 		}
+ 	}
++
++	void GetMapperStateEntries(vector<MapperStateEntry>& entries)
++	{
++		entries.push_back(MapperStateEntry("$B000-$B002", "VRC6 Saw"));
++		entries.push_back(MapperStateEntry("$B000.0-5", "AccumulatorRate", _accumulatorRate, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("--", "Accumulator", _accumulator, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("$B001/$B002.0-3", "Frequency", _frequency, MapperStateValueType::Number16));
++		entries.push_back(MapperStateEntry("$B002.7", "Enabled", _enabled));
++		entries.push_back(MapperStateEntry("--", "Timer", _timer, MapperStateValueType::Number16));
++		entries.push_back(MapperStateEntry("--", "Step", _step, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("$9003.1-2", "FrequencyShift", _frequencyShift, MapperStateValueType::Number8));
++		entries.push_back(MapperStateEntry("--", "Output", GetVolume(), MapperStateValueType::Number8));
++	}
++
++	void GetFlutzState(FlutzVrc6SawState& state) const
++	{
++		state.AccumulatorRate = _accumulatorRate;
++		state.Accumulator = _accumulator;
++		state.Enabled = _enabled;
++		state.Frequency = _frequency;
++		state.Timer = _timer;
++		state.Step = _step;
++		state.FrequencyShift = _frequencyShift;
++		state.Output = _enabled ? _accumulator >> 3 : 0;
++	}
+ };
+\ No newline at end of file
+diff --git a/Core/NES/Mappers/Konami/VRC6.h b/Core/NES/Mappers/Konami/VRC6.h
+index 61c62aa4..042ad42a 100644
+--- a/Core/NES/Mappers/Konami/VRC6.h
++++ b/Core/NES/Mappers/Konami/VRC6.h
+@@ -58,6 +58,22 @@ protected:
+ 		_audio->Clock();
+ 	}
+ 
++	vector<MapperStateEntry> GetMapperStateEntries() override
++	{
++		vector<MapperStateEntry> entries;
++		_audio->GetMapperStateEntries(entries);
++		return entries;
++	}
++
++	bool GetVrc6State(FlutzVrc6State& state) override
++	{
++		if(!_audio) {
++			return false;
++		}
++		_audio->GetFlutzState(state);
++		return true;
++	}
++
+ 	void SetPpuMapping(uint8_t bank, uint8_t page)
+ 	{
+ 		SetPpuMemoryMapping(0x2000 + bank * 0x400, 0x23FF + bank * 0x400, page);
+diff --git a/Core/NES/Mappers/NSF/NsfMapper.cpp b/Core/NES/Mappers/NSF/NsfMapper.cpp
+index 3683d483..7a5fbd47 100644
+--- a/Core/NES/Mappers/NSF/NsfMapper.cpp
++++ b/Core/NES/Mappers/NSF/NsfMapper.cpp
+@@ -293,6 +293,24 @@ void NsfMapper::WriteRegister(uint16_t addr, uint8_t value)
+ 	}
+ }
+ 
++vector<MapperStateEntry> NsfMapper::GetMapperStateEntries()
++{
++	vector<MapperStateEntry> entries;
++	if(_nsfHeader.SoundChips & NsfSoundChips::VRC6) {
++		_vrc6Audio->GetMapperStateEntries(entries);
++	}
++	return entries;
++}
++
++bool NsfMapper::GetVrc6State(FlutzVrc6State& state)
++{
++	if(!_vrc6Audio) {
++		return false;
++	}
++	_vrc6Audio->GetFlutzState(state);
++	return true;
++}
++
+ void NsfMapper::SelectTrack(uint8_t trackNumber)
+ {
+ 	if(trackNumber < _nsfHeader.TotalSongs) {
+diff --git a/Core/NES/Mappers/NSF/NsfMapper.h b/Core/NES/Mappers/NSF/NsfMapper.h
+index 45be97cb..64e0c32a 100644
+--- a/Core/NES/Mappers/NSF/NsfMapper.h
++++ b/Core/NES/Mappers/NSF/NsfMapper.h
+@@ -87,6 +87,8 @@ protected:
+ 	void OnAfterResetPowerOn() override;
+ 
+ 	uint32_t GetIrqReloadValue();
++	vector<MapperStateEntry> GetMapperStateEntries() override;
++	bool GetVrc6State(FlutzVrc6State& state) override;
+ 	
+ 	void ProcessCpuClock() override;
+ 	uint8_t ReadRegister(uint16_t addr) override;
+diff --git a/Core/NES/NesCpu.cpp b/Core/NES/NesCpu.cpp
+index 9b473d86..d1e69475 100644
+--- a/Core/NES/NesCpu.cpp
++++ b/Core/NES/NesCpu.cpp
+@@ -9,6 +9,7 @@
+ #include "NES/NesMemoryManager.h"
+ #include "NES/NesControlManager.h"
+ #include "NES/NesConsole.h"
++#include "NES/FlutzRecorder.h"
+ #include "Shared/MessageManager.h"
+ #include "Shared/EmuSettings.h"
+ #include "Shared/Emulator.h"
+@@ -246,6 +247,9 @@ void NesCpu::MemoryWrite(uint16_t addr, uint8_t value, MemoryOperationType opera
+ 	_cpuWrite = true;
+ 	StartCpuCycle(false);
+ 	_memoryManager->Write(addr, value, operationType);
++	_flutzAddress = addr;
++	_flutzValue = value;
++	_flutzOperation = (uint8_t)operationType;
+ 	EndCpuCycle(false);
+ 	_cpuWrite = false;
+ #endif
+@@ -262,6 +266,9 @@ uint8_t NesCpu::MemoryRead(uint16_t addr, MemoryOperationType operationType)
+ 
+ 	StartCpuCycle(true);
+ 	uint8_t value = _memoryManager->Read(addr, operationType);
++	_flutzAddress = addr;
++	_flutzValue = value;
++	_flutzOperation = (uint8_t)operationType;
+ 	EndCpuCycle(true);
+ 	return value;
+ #endif
+@@ -312,10 +319,38 @@ void NesCpu::EndCpuCycle(bool forRead)
+ 	//Keep the irq lines values from the previous cycle.  The before-to-last cycle's values will be used
+ 	_prevRunIrq = _runIrq;
+ 	_runIrq = ((_state.IrqFlag & _irqMask) > 0 && !CheckFlag(PSFlags::Interrupt));
++
++#ifndef DUMMYCPU
++	FlutzRecorder::TotalCpuCycles++;
++	//flutzPlayer interop: record CPU and APU state at the end of every CPU cycle
++	if(FlutzRecorder::Buffer) {
++		uint32_t index = FlutzRecorder::Count;
++		if(index < FlutzRecorder::Capacity) {
++			FlutzCycleRecord& record = FlutzRecorder::Buffer[index];
++			record.Cpu = _state;
++			record.Apu = _console->GetApu()->GetState();
++			record.BeforeBusApu = _flutzBeforeBusApu;
++			record.Vrc6 = {};
++			record.HasVrc6 = _console->GetMapper()->GetFlutzVrc6State(record.Vrc6) ? 1 : 0;
++			record.Address = _flutzAddress;
++			record.Value = _flutzValue;
++			record.Operation = _flutzOperation;
++			FlutzRecorder::Count = index + 1;
++		} else {
++			FlutzRecorder::Dropped++;
++		}
++	}
++	_flutzOperation = 0xFF;
++#endif
+ }
+ 
+ void NesCpu::StartCpuCycle(bool forRead)
+ {
++#ifndef DUMMYCPU
++	if(FlutzRecorder::Buffer) {
++		_flutzBeforeBusApu = _console->GetApu()->GetState();
++	}
++#endif
+ 	_masterClock += forRead ? (_startClockCount - 1) : (_startClockCount + 1);
+ 	_state.CycleCount++;
+ 	_console->GetPpu()->Run(_masterClock - _ppuOffset);
+@@ -582,9 +615,12 @@ void NesCpu::HLT()
+ 		_hideCrashWarning = true;
+ 
+ 		MessageManager::DisplayMessage("Error", "GameCrash", "Invalid OP code - CPU crashed.");
+-		_emu->BreakIfDebugging(CpuType::Nes, BreakSource::NesBreakOnCpuCrash);
++		bool resetNsfCrash = _console->GetRomFormat() == RomFormat::Nsf && FlutzRecorder::ResetNsfCrashDuringCapture;
++		if(!resetNsfCrash) {
++			_emu->BreakIfDebugging(CpuType::Nes, BreakSource::NesBreakOnCpuCrash);
++		}
+ 
+-		if(!_emu->IsDebugging() && _console->GetRomFormat() == RomFormat::Nsf) {
++		if((!_emu->IsDebugging() || resetNsfCrash) && _console->GetRomFormat() == RomFormat::Nsf) {
+ 			//For NSF files, reset cpu if it ever crashes
+ 			_emu->Reset();
+ 		}
+diff --git a/Core/NES/NesCpu.h b/Core/NES/NesCpu.h
+index 6c0da75f..e1a2856b 100644
+--- a/Core/NES/NesCpu.h
++++ b/Core/NES/NesCpu.h
+@@ -62,6 +62,12 @@ private:
+ 	uint64_t _hideCrashWarning = 0;
+ 	bool _isDmcDmaRead = false;
+ 
++	//flutzPlayer interop: bus access of the current CPU cycle, read by FlutzRecorder
++	uint16_t _flutzAddress = 0;
++	uint8_t _flutzValue = 0;
++	uint8_t _flutzOperation = 0xFF;
++	ApuState _flutzBeforeBusApu = {};
++
+ 	__forceinline void StartCpuCycle(bool forRead);
+ 	__forceinline void ProcessPendingDma(uint16_t readAddress, MemoryOperationType opType);
+ 	uint8_t ProcessDmaRead(uint16_t addr, uint16_t& prevReadAddress, bool enableInternalRegReads, bool isNesBehavior);
+diff --git a/InteropDLL/DebugApiWrapper.cpp b/InteropDLL/DebugApiWrapper.cpp
+index 39c8e73f..d5330795 100644
+--- a/InteropDLL/DebugApiWrapper.cpp
++++ b/InteropDLL/DebugApiWrapper.cpp
+@@ -23,6 +23,9 @@
+ #include "Core/Debugger/TraceLogFileSaver.h"
+ #include "Core/Debugger/FrozenAddressManager.h"
+ #include "Core/Gameboy/GbTypes.h"
++#include "Core/NES/FlutzRecorder.h"
++#include "Core/Shared/EmuSettings.h"
++#include "Core/Shared/SettingTypes.h"
+ #include "Utilities/StringUtilities.h"
+ 
+ extern unique_ptr<Emulator> _emu;
+@@ -69,6 +72,57 @@ extern "C"
+ 		return _emu->GetDebugger().GetDebugger() != nullptr;
+ 	}
+ 
++	//flutzPlayer interop: per-CPU-cycle state recorder. Set the buffer only while execution is stopped.
++	DllExport void __stdcall FlutzSetRecordBuffer(FlutzCycleRecord* buffer, uint32_t capacity)
++	{
++		FlutzRecorder::Buffer = nullptr;
++		FlutzRecorder::Capacity = capacity;
++		FlutzRecorder::Count = 0;
++		FlutzRecorder::Dropped = 0;
++		FlutzRecorder::Buffer = buffer;
++	}
++	DllExport uint32_t __stdcall FlutzGetRecordCount() { return FlutzRecorder::Count; }
++	DllExport uint32_t __stdcall FlutzGetDroppedRecordCount() { return FlutzRecorder::Dropped; }
++	DllExport uint32_t __stdcall FlutzGetRecordSize() { return sizeof(FlutzCycleRecord); }
++	DllExport uint64_t __stdcall FlutzGetTotalCpuCycles() { return FlutzRecorder::TotalCpuCycles; }
++
++	//flutzPlayer interop: deterministic settings for headless stereo WAV capture.
++	DllExport void __stdcall FlutzConfigureWaveCapture()
++	{
++		EmuSettings* settings = _emu->GetSettings();
++		AudioConfig audio = settings->GetAudioConfig();
++		audio.EnableAudio = false;
++		audio.DisableDynamicSampleRate = true;
++		audio.SampleRate = 48000;
++		audio.MasterVolume = 100;
++		audio.EnableEqualizer = false;
++		audio.ReverbEnabled = false;
++		audio.CrossFeedEnabled = false;
++		settings->SetAudioConfig(audio);
++
++		EmulationConfig emulation = settings->GetEmulationConfig();
++		emulation.EmulationSpeed = 100;
++		settings->SetEmulationConfig(emulation);
++
++		NesConfig nes = settings->GetNesConfig();
++		for(uint32_t i = 0; i < 11; i++) {
++			nes.ChannelVolumes[i] = 100;
++			nes.ChannelPanning[i] = 0;
++		}
++		nes.StereoFilter = StereoFilterType::None;
++		nes.StereoDelay = 0;
++		nes.StereoPanningAngle = 0;
++		nes.StereoCombFilterDelay = 0;
++		nes.StereoCombFilterStrength = 0;
++		settings->SetNesConfig(nes);
++
++		DebugConfig debug = settings->GetDebugConfig();
++		debug.BreakOnUninitRead = false;
++		settings->SetDebugConfig(debug);
++		FlutzRecorder::ResetNsfCrashDuringCapture = true;
++		FlutzRecorder::TotalCpuCycles = 0;
++	}
++
+ 	DllExport bool __stdcall IsExecutionStopped() { return WithDebugger(bool, IsExecutionStopped()); }
+ 	DllExport void __stdcall ResumeExecution() { if(IsDebuggerRunning()) WithDebugger(void, Run()); }
+ 	DllExport void __stdcall Step(CpuType cpuType, uint32_t count, StepType type) { WithDebugger(void, Step(cpuType, count, type)); }
+@@ -110,6 +164,17 @@ extern "C"
+ 	DllExport void __stdcall GetConsoleState(BaseState& state, ConsoleType consoleType) { WithDebugger(void, GetConsoleState(state, consoleType)); }
+ 	DllExport void __stdcall GetCpuState(BaseState& state, CpuType cpuType) { WithDebugger(void, GetCpuState(state, cpuType)); }
+ 	DllExport void __stdcall GetPpuState(BaseState& state, CpuType cpuType) { WithDebugger(void, GetPpuState(state, cpuType)); }
++	DllExport uint32_t __stdcall FlutzGetMapperStateEntries(MapperStateEntry* entries, uint32_t capacity)
++	{
++		NesState state = {};
++		WithDebugger(void, GetConsoleState(reinterpret_cast<BaseState&>(state), ConsoleType::Nes));
++		uint32_t count = std::min(state.Cartridge.CustomEntryCount, capacity);
++		for(uint32_t i = 0; i < count; i++) {
++			entries[i] = state.Cartridge.CustomEntries[i];
++		}
++		return state.Cartridge.CustomEntryCount;
++	}
++	DllExport uint32_t __stdcall FlutzGetMapperStateEntrySize() { return sizeof(MapperStateEntry); }
+ 
+ 	DllExport void __stdcall SetCpuState(BaseState& state, CpuType cpuType) { WithDebugger(void, SetCpuState(state, cpuType)); }
+ 	DllExport void __stdcall SetPpuState(BaseState& state, CpuType cpuType) { WithDebugger(void, SetPpuState(state, cpuType)); }
+
+diff --git a/Core/NES/Mappers/Homebrew/RainbowAudio.h b/Core/NES/Mappers/Homebrew/RainbowAudio.h
+--- a/Core/NES/Mappers/Homebrew/RainbowAudio.h
++++ b/Core/NES/Mappers/Homebrew/RainbowAudio.h
+@@ -1,3 +1,4 @@
+ #pragma once
+ #include "NES/APU/BaseExpansionAudio.h"
++#include "NES/FlutzRecorder.h"
+ #include "NES/Mappers/Audio/Vrc6Pulse.h"
+diff --git a/Core/NES/BaseMapper.h b/Core/NES/BaseMapper.h
+index 5c643f09..7e5d22d1 100644
+--- a/Core/NES/BaseMapper.h
++++ b/Core/NES/BaseMapper.h
+@@ -12,6 +12,7 @@
+ class NesConsole;
+ class Epsm;
+ enum class MemoryType;
+ struct MapperStateEntry;
++struct FlutzVrc6State;
+ 
+ class BaseMapper : public INesMemoryHandler, public ISerializable
+@@ -185,4 +187,5 @@ protected:
+ 	virtual vector<MapperStateEntry> GetMapperStateEntries() { return {}; }
++	virtual bool GetVrc6State(FlutzVrc6State& state) { return false; }
+ 
+ 	void LoadRomPatch(vector<uint8_t>& orgPrgRom, vector<uint8_t>* orgChrRom = nullptr);
+ 	void SaveRom(vector<uint8_t>& orgPrgRom, vector<uint8_t>* orgChrRom = nullptr);
+@@ -198,4 +200,6 @@ public:
+ 	static constexpr uint32_t NametableSize = 0x400;
++
++	bool GetFlutzVrc6State(FlutzVrc6State& state) { return GetVrc6State(state); }
+ 	
+ 	void Initialize(NesConsole* console, RomData &romData);
+ 	void InitSpecificMapper(RomData& romData);
+diff --git a/Core/NES/FlutzRecorder.h b/Core/NES/FlutzRecorder.h
+new file mode 100644
+index 00000000..16021ef6
+--- /dev/null
++++ b/Core/NES/FlutzRecorder.h
+@@ -0,0 +1,60 @@
++#pragma once
++#include "pch.h"
++#include "NES/NesTypes.h"
++
++struct FlutzVrc6PulseState
++{
++	uint8_t Volume = 0;
++	uint8_t DutyCycle = 0;
++	uint8_t IgnoreDuty = 0;
++	uint8_t Enabled = 0;
++	uint16_t Frequency = 0;
++	int32_t Timer = 0;
++	uint8_t Step = 0;
++	uint8_t FrequencyShift = 0;
++	uint8_t Output = 0;
++};
++
++struct FlutzVrc6SawState
++{
++	uint8_t AccumulatorRate = 0;
++	uint8_t Accumulator = 0;
++	uint8_t Enabled = 0;
++	uint16_t Frequency = 0;
++	int32_t Timer = 0;
++	uint8_t Step = 0;
++	uint8_t FrequencyShift = 0;
++	uint8_t Output = 0;
++};
++
++struct FlutzVrc6State
++{
++	FlutzVrc6PulseState Pulse1;
++	FlutzVrc6PulseState Pulse2;
++	FlutzVrc6SawState Saw;
++	uint8_t HaltAudio = 0;
++};
++
++//flutzPlayer interop (not part of Mesen): CPU and APU state at the end of one CPU cycle
++struct FlutzCycleRecord
++{
++	NesCpuState Cpu;
++	ApuState Apu;
++	ApuState BeforeBusApu;
++	FlutzVrc6State Vrc6;
++	uint8_t HasVrc6;
++	uint16_t Address;  //bus address of the cycle
++	uint8_t Value;     //value read or written
++	uint8_t Operation; //MemoryOperationType, or 0xFF when the cycle recorded no CPU bus access
++};
++
++//The buffer is owned by the caller of FlutzSetRecordBuffer and filled by NesCpu::EndCpuCycle
++struct FlutzRecorder
++{
++	static inline FlutzCycleRecord* Buffer = nullptr;
++	static inline uint32_t Capacity = 0;
++	static inline std::atomic<uint32_t> Count = 0;
++	static inline std::atomic<uint32_t> Dropped = 0;
++	static inline bool ResetNsfCrashDuringCapture = false;
++	static inline std::atomic<uint64_t> TotalCpuCycles = 0;
++};
+\ No newline at end of file

@@ -1,17 +1,8 @@
 use std::f32::consts;
 
-use flutz_core::{SoundFontId, StripId};
-
 use crate::effects::LimiterControls;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MixerStripIdentity {
-    pub strip_id: StripId,
-    pub soundfont_id: SoundFontId,
-    pub midi_channel: u8,
-    pub midi_program: u8,
-    pub is_percussion: bool,
-}
+pub use crate::identity::MixerStripIdentity;
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct MixerStripControls {

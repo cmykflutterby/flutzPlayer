@@ -1,0 +1,11 @@
+[package]
+name = "nes_expansion_mmc5"
+edition.workspace = true
+publish = false
+description = "Nintendo MMC5 expansion sound hardware model."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

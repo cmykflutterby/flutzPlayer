@@ -8,7 +8,8 @@ pub use playback::{
     LoadedMidi, LoadedSoundFont, MultiSoundFontPlayback, PlaybackConfig, PlaybackLoopMode,
     PlaybackLoopSettings, PlaybackMemoryDebug, PlaybackState, SoundFontBytes, SoundFontDataSource,
     SoundFontRuntimeCache, SoundFontRuntimeCacheDebug, SoundFontRuntimeCacheEntryDebug,
-    SoundFontSubsetBytes, SoundFontSubsetSampleRange, SynthInstanceMemoryDebug,
+    SoundFontSubsetBytes, SoundFontSubsetSampleRange, SoundFontWorkerMemoryBinder,
+    SynthInstanceMemoryDebug,
 };
 pub use rustystem::{
     extract_coverage_from_sf2, BankProgram, MelodicCoverage, MidiChannelProgramRole,

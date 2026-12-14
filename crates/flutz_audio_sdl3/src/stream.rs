@@ -9,17 +9,18 @@ use std::{
 };
 
 use sdl3_sys::everything::{
-    SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream, SDL_GetAudioDeviceName,
-    SDL_GetAudioStreamDevice, SDL_GetAudioStreamFormat, SDL_GetError, SDL_Init,
-    SDL_OpenAudioDeviceStream, SDL_PauseAudioStreamDevice, SDL_PutAudioStreamData,
+    SDL_AudioSpec, SDL_AudioStream, SDL_DestroyAudioStream, SDL_GetAudioDeviceFormat,
+    SDL_GetAudioDeviceName, SDL_GetAudioStreamDevice, SDL_GetAudioStreamFormat, SDL_GetError,
+    SDL_Init, SDL_OpenAudioDeviceStream, SDL_PauseAudioStreamDevice, SDL_PutAudioStreamData,
     SDL_QuitSubSystem, SDL_ResumeAudioStreamDevice, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
     SDL_AUDIO_F32, SDL_INIT_AUDIO,
 };
 
 use crate::{
     AudioCallbackCounters, AudioCallbackStats, AudioDeviceConfig, AudioDeviceDiagnostics,
-    AudioDeviceState, AudioFormatDiagnostics, AudioMemoryHooks, AudioReferenceDiagnostics,
-    AudioRingBuffer, AudioSdlLifecycleStats, RenderAheadState, RenderAheadTarget, UnderrunReport,
+    AudioDeviceFormat, AudioDeviceState, AudioFormatDiagnostics, AudioMemoryHooks,
+    AudioReferenceDiagnostics, AudioRingBuffer, AudioSdlLifecycleStats, RenderAheadState,
+    RenderAheadTarget, UnderrunReport,
 };
 
 static NEXT_STREAM_ID: AtomicU64 = AtomicU64::new(1);
@@ -48,6 +49,38 @@ pub struct SdlAudioOutput {
 }
 
 impl SdlAudioOutput {
+    /// Formats the default playback device reports; SDL exposes one preferred format.
+    pub fn default_device_formats() -> Result<Vec<AudioDeviceFormat>, String> {
+        SDL_INIT_CALLS.fetch_add(1, Ordering::Relaxed);
+        if !unsafe { SDL_Init(SDL_INIT_AUDIO) } {
+            return Err(format!("SDL audio init failed: {}", sdl_error()));
+        }
+        let mut spec = SDL_AudioSpec {
+            format: SDL_AUDIO_F32,
+            channels: 0,
+            freq: 0,
+        };
+        let mut sample_frames = 0;
+        let queried = unsafe {
+            SDL_GetAudioDeviceFormat(
+                SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                &mut spec,
+                &mut sample_frames,
+            )
+        };
+        let result = if queried {
+            Ok(vec![AudioDeviceFormat {
+                sample_rate: spec.freq.max(0) as u32,
+                channels: spec.channels.clamp(0, i32::from(u16::MAX)) as u16,
+            }])
+        } else {
+            Err(format!("SDL device format query failed: {}", sdl_error()))
+        };
+        unsafe { SDL_QuitSubSystem(SDL_INIT_AUDIO) };
+        SDL_QUIT_CALLS.fetch_add(1, Ordering::Relaxed);
+        result
+    }
+
     pub fn open_f32_stream(
         config: AudioDeviceConfig,
         renderer: impl FnMut(&mut [f32]) + Send + 'static,

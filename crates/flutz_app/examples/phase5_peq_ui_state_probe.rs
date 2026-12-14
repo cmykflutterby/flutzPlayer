@@ -2,8 +2,8 @@ use std::{env, fs, path::PathBuf};
 
 use flutz_app::{app::SoundFontCatalogEntry, playback::PlaybackController};
 use flutz_formats::{
-    builtin_registry, decode_path_samples_with_symphonia, read_flutz_wrapper, write_flutz_wrapper,
-    FlutzAudioWrapper, MasteringCapability, SourceAudioBlock, TrackMetadata,
+    decode_path_samples_with_symphonia, read_flutz_wrapper, write_flutz_wrapper, FlutzAudioWrapper,
+    MasteringCapability, SourceAudioBlock, TrackMetadata,
 };
 use flutz_peq::{
     load_preset_file, save_preset_file, Bandwidth, PeqBandConfig, PeqConfig, PeqFilterType,
@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("encoded-audio/mp3-44100-stereo.mp3"));
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
 
     for extension in ["fmid", "mp3"] {
         let descriptor = registry

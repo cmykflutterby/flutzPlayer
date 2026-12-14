@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/flutz_app",
+    "crates/flutz_autoloop",
     "crates/flutz_audio_sdl3",
     "crates/flutz_audio_wasapi",
     "crates/flutz_core",
@@ -10,6 +11,7 @@ members = [
     "crates/flutz_fs_sdl3",
     "crates/flutz_format_aac",
     "crates/flutz_format_flac",
+    "crates/flutz_format_midi",
     "crates/flutz_format_mp3",
     "crates/flutz_format_ogg",
     "crates/flutz_format_pcm",
@@ -21,6 +23,24 @@ members = [
     "crates/flutz_synth",
     "crates/flutz_visualizer_core",
     "crates/flutz_visualizer_egui",
+    "crates/flutz_chiptune",
+    "crates/flutz_format_nsf",
+    "crates/nes_apu",
+    "crates/nes_cpu",
+    "crates/nes_expansion_fds",
+    "crates/nes_expansion_mmc5",
+    "crates/nes_expansion_n163",
+    "crates/nes_expansion_s5b",
+    "crates/nes_expansion_vrc6",
+    "crates/nes_expansion_vrc7",
+    "crates/nes_hardware",
+    "crates/nes_io",
+    "crates/nes_mappers",
+    "crates/nes_render_common",
+    "crates/nes_render_authentic",
+    "crates/nes_render_enhanced",
+    "crates/nsf_format",
+    "crates/nsf_system",
 ]
 resolver = "2"
 exclude = [

@@ -8,6 +8,12 @@ impl PlaybackController {
         debug_analyzer: bool,
         debug_render_errors: bool,
     ) -> Self {
+        let mut soundfont_cache = SoundFontRuntimeCache::default();
+        soundfont_cache.set_worker_memory_binder(Some(Arc::new(|| {
+            Box::new(memory_runtime::bind_worker_thread(
+                MemoryDomain::SoundFontDecode,
+            ))
+        })));
         Self {
             data_dir,
             catalog,
@@ -33,14 +39,22 @@ impl PlaybackController {
             audio_backend,
             audio: None,
             audio_config: AudioDeviceConfig::default(),
+            session_format: None,
+            router: Arc::new(Mutex::new(OutputRouter::new())),
+            staging: false,
+            staged: None,
             flux_guard: Mutex::new(FluxGuard::default()),
             audio_error: None,
             decoded_audio: None,
+            chiptune: None,
+            chiptune_ui_view: Mutex::new(ChiptuneUiView::default()),
+            chiptune_loop_defaults: ChiptuneLoopDefaults::default(),
+            chiptune_open_defaults: ChiptuneOpenDefaults::default(),
             loaded_midi: None,
             loaded_midi_bytes: None,
             loaded_soundfonts: Vec::new(),
             loaded_coverages: BTreeMap::new(),
-            soundfont_cache: SoundFontRuntimeCache::default(),
+            soundfont_cache,
             midi_transport: MidiTransportMetadata::default(),
             midi_strips: Arc::new(Mutex::new(Vec::new())),
             render_scratch: Arc::new(Mutex::new(PlaybackRenderScratch::default())),
@@ -61,11 +75,76 @@ impl PlaybackController {
     /// Installs the callback the audio thread uses to wake the UI when
     /// playback stops on its own; streams opened afterwards pick it up.
     pub fn set_ui_waker(&mut self, waker: UiWaker) {
+        if let Ok(mut router) = self.router.lock() {
+            router.ui_waker = Some(Arc::clone(&waker));
+        }
         self.ui_waker = Some(waker);
+    }
+
+    /// Pins the session output format instead of querying the device, for probes and offline
+    /// renders. Only allowed before any content is loaded, since loaded content renders at
+    /// the format it was loaded with.
+    pub fn set_session_format(&mut self, format: AudioDeviceFormat) -> Result<()> {
+        if format.sample_rate == 0 || format.channels == 0 {
+            return Err(FlutzError::InvalidInput(
+                "session format needs a sample rate and channels".to_owned(),
+            ));
+        }
+        if self.has_loaded_content() {
+            return Err(FlutzError::InvalidInput(
+                "session format can only be set before content is loaded".to_owned(),
+            ));
+        }
+        self.apply_session_format(format);
+        Ok(())
+    }
+
+    /// The fixed output format every source renders at; queried from the default device on
+    /// first use (the most channels, then the highest rate), falling back to 48 kHz stereo.
+    pub fn resolve_session_format(&mut self) -> AudioDeviceFormat {
+        if let Some(format) = self.session_format {
+            return format;
+        }
+        let format = AudioOutput::default_device_formats(self.audio_backend)
+            .ok()
+            .and_then(|formats| select_session_format(&formats))
+            .unwrap_or(AudioDeviceFormat {
+                sample_rate: AudioDeviceConfig::default().sample_rate,
+                channels: 2,
+            });
+        self.apply_session_format(format);
+        format
+    }
+
+    pub(super) fn session_sample_rate(&mut self) -> u32 {
+        self.resolve_session_format().sample_rate
+    }
+
+    fn apply_session_format(&mut self, format: AudioDeviceFormat) {
+        self.session_format = Some(format);
+        // Sources render stereo; the backend maps stereo onto the device's channel layout.
+        self.audio_config = AudioDeviceConfig {
+            sample_rate: format.sample_rate,
+            channels: 2,
+            internal_block_frames: PlaybackConfig::default().block_frames as u16,
+            ..AudioDeviceConfig::default()
+        };
+        if let Ok(mut analyzer) = self.visualizer_analyzer.lock() {
+            *analyzer = VisualizerAnalyzer::new(VisualizerAnalyzerConfig::with_sample_rate(
+                format.sample_rate,
+            ));
+        }
+    }
+
+    fn has_loaded_content(&self) -> bool {
+        self.engine.is_some() || self.decoded_audio.is_some() || self.chiptune.is_some()
     }
 
     pub fn play(&mut self) -> Result<AudioPlaybackStatus> {
         self.prewarm_if_resuming_cold();
+        if let Some(status) = self.chiptune_play()? {
+            return Ok(status);
+        }
         if let Some(decoded) = self.decoded_audio.as_ref().map(Arc::clone) {
             {
                 let mut decoded = decoded.lock().map_err(|_| {
@@ -140,17 +219,30 @@ impl PlaybackController {
     }
 
     pub fn pause(&mut self) -> Result<()> {
-        if let Some(decoded) = &self.decoded_audio {
-            decoded
-                .lock()
-                .map_err(|_| FlutzError::Runtime("decoded audio lock is poisoned".to_owned()))?
-                .pause();
-        }
-        if let Some(engine) = &self.engine {
-            engine
-                .lock()
-                .map_err(|_| FlutzError::Runtime("playback engine lock is poisoned".to_owned()))?
-                .pause();
+        {
+            // Held across the content change so the callback cannot read the pause as an end.
+            let router = Arc::clone(&self.router);
+            let mut router = lock_router(&router)?;
+            self.chiptune_pause_locked()?;
+            if let Some(decoded) = &self.decoded_audio {
+                decoded
+                    .lock()
+                    .map_err(|_| {
+                        FlutzError::Runtime("decoded audio lock is poisoned".to_owned())
+                    })?
+                    .pause();
+            }
+            if let Some(engine) = &self.engine {
+                engine
+                    .lock()
+                    .map_err(|_| {
+                        FlutzError::Runtime("playback engine lock is poisoned".to_owned())
+                    })?
+                    .pause();
+            }
+            // After a handoff the controller has not adopted yet, the router plays new content.
+            router.active.pause();
+            router.active_was_playing = false;
         }
         if let Some(audio) = &mut self.audio {
             if let Err(error) = audio.pause() {
@@ -174,18 +266,30 @@ impl PlaybackController {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        if let Some(decoded) = &self.decoded_audio {
-            decoded
-                .lock()
-                .map_err(|_| FlutzError::Runtime("decoded audio lock is poisoned".to_owned()))?
-                .stop();
+        {
+            let router = Arc::clone(&self.router);
+            let mut router = lock_router(&router)?;
+            self.chiptune_stop_locked()?;
+            if let Some(decoded) = &self.decoded_audio {
+                decoded
+                    .lock()
+                    .map_err(|_| {
+                        FlutzError::Runtime("decoded audio lock is poisoned".to_owned())
+                    })?
+                    .stop();
+            }
+            if let Some(engine) = &self.engine {
+                engine
+                    .lock()
+                    .map_err(|_| {
+                        FlutzError::Runtime("playback engine lock is poisoned".to_owned())
+                    })?
+                    .stop();
+            }
+            router.active_was_playing = false;
         }
-        if let Some(engine) = &self.engine {
-            engine
-                .lock()
-                .map_err(|_| FlutzError::Runtime("playback engine lock is poisoned".to_owned()))?
-                .stop();
-        }
+        // Drops any staged next track and an un-adopted handoff, back to the loaded content.
+        self.sync_router_active();
         if let Some(audio) = &mut self.audio {
             if let Err(error) = audio.pause() {
                 self.audio = None;
@@ -213,6 +317,7 @@ impl PlaybackController {
         self.audio_error = None;
         self.engine = None;
         self.decoded_audio = None;
+        self.chiptune = None;
         self.loaded_midi = None;
         self.loaded_midi_bytes = None;
         self.loaded_soundfonts.clear();
@@ -225,6 +330,7 @@ impl PlaybackController {
             midi_strips.clear();
         }
         self.soundfont_cache.clear();
+        self.sync_router_active();
         self.mixer
             .lock()
             .map_err(|_| FlutzError::Runtime("mixer lock is poisoned".to_owned()))?
@@ -254,6 +360,9 @@ impl PlaybackController {
     }
 
     pub fn status_line(&self) -> String {
+        if let Some(status) = self.chiptune_status_line() {
+            return status;
+        }
         if let Some(decoded) = &self.decoded_audio {
             return decoded
                 .lock()
@@ -298,6 +407,9 @@ impl PlaybackController {
     }
 
     pub fn playback_active(&self) -> bool {
+        if let Some(playing) = self.chiptune_playing() {
+            return playing;
+        }
         if self.engine_state() == Some(PlaybackState::Playing) {
             return true;
         }
@@ -307,195 +419,79 @@ impl PlaybackController {
             .unwrap_or(false)
     }
 
+    /// Opens the device once per session. The callback renders through the router, so loads
+    /// and gapless handoffs change what it plays without reopening the device.
     pub(super) fn ensure_audio_stream(&mut self) -> Result<()> {
         if self.audio.is_some() {
             return Ok(());
         }
-        if let Some(decoded) = &self.decoded_audio {
-            let audio_decoded = Arc::clone(decoded);
-            let audio_session_output_gain = Arc::clone(&self.session_output_gain);
-            let audio_snapshot = Arc::clone(&self.latest_snapshot);
-            let audio_visualizer = Arc::clone(&self.visualizer_analyzer);
-            let audio_analyzer_trace = self.analyzer_trace.as_ref().map(Arc::clone);
-            let audio_frame_clock = Arc::clone(&self.rendered_frame_clock);
-            let audio_backend = self.audio_backend;
-            let audio_sample_rate = self.audio_config.sample_rate;
-            let audio_ui_waker = self.ui_waker.clone();
-            let mut audio_was_playing = false;
-            let audio =
-                AudioOutput::open_f32_stream(audio_backend, self.audio_config, move |output| {
-                    let _allocation_scope =
-                        AllocationScopeGuard::enter(AllocationScope::AudioCallback);
-                    let output_gain = audio_session_output_gain
-                        .lock()
-                        .map(|gain| *gain)
-                        .unwrap_or(1.0);
-                    let (meter, playing_now) = match audio_decoded.lock() {
-                        Ok(mut decoded) => {
-                            let meter =
-                                render_decoded_audio_stereo(&mut decoded, output, output_gain)
-                                    .unwrap_or_else(|_| {
-                                        output.fill(0.0);
-                                        MeterReading::default()
-                                    });
-                            (meter, decoded.is_playing())
-                        }
-                        Err(_) => {
-                            output.fill(0.0);
-                            (MeterReading::default(), false)
-                        }
-                    };
-                    if playing_now {
-                        memory_runtime::note_audio_activity();
-                    }
-                    let rendered_frames = output.len() / 2;
-                    let rendered_frame_end = audio_frame_clock
-                        .fetch_add(rendered_frames as u64, Ordering::Relaxed)
-                        .saturating_add(rendered_frames as u64);
-                    if let Ok(mut snapshot_history) = audio_snapshot.lock() {
-                        snapshot_history.record(
-                            rendered_frame_end,
-                            RealtimeMixerSnapshot {
-                                output_meter: meter,
-                                strips: BTreeMap::new(),
-                            },
-                            audio_sample_rate,
-                        );
-                    }
-                    if let Ok(mut analyzer) = audio_visualizer.lock() {
-                        let frame = analyzer.ingest_interleaved_stereo(
-                            output,
-                            rendered_frames as f32 / audio_sample_rate.max(1) as f32,
-                        );
-                        record_analyzer_trace_arc(audio_analyzer_trace.as_ref(), &frame);
-                    }
-                    wake_ui_on_playback_end(
-                        &mut audio_was_playing,
-                        playing_now,
-                        audio_ui_waker.as_ref(),
-                    );
-                })
-                .map_err(FlutzError::Runtime)?;
-            self.audio = Some(audio);
-            self.audio_error = None;
-            return Ok(());
+        if !self.has_loaded_content() {
+            return Err(FlutzError::InvalidInput(
+                "load content before opening audio".to_owned(),
+            ));
         }
-        let engine = self.engine.as_ref().ok_or_else(|| {
-            FlutzError::InvalidInput("load a MIDI file before opening audio".to_owned())
-        })?;
-        let audio_engine = Arc::clone(engine);
-        let audio_mixer = Arc::clone(&self.mixer);
-        let audio_controls = Arc::clone(&self.mixer_controls);
-        let audio_session_output_gain = Arc::clone(&self.session_output_gain);
-        let audio_snapshot = Arc::clone(&self.latest_snapshot);
-        let audio_visualizer = Arc::clone(&self.visualizer_analyzer);
-        let audio_analyzer_trace = self.analyzer_trace.as_ref().map(Arc::clone);
-        let audio_render_error_trace = self.render_error_trace.as_ref().map(Arc::clone);
-        let audio_frame_clock = Arc::clone(&self.rendered_frame_clock);
-        let audio_midi_strips = Arc::clone(&self.midi_strips);
-        let audio_render_scratch = Arc::clone(&self.render_scratch);
-        let audio_soundfont_ids = self.loaded_soundfonts.clone();
-        let audio_render_churn = Arc::clone(&self.render_churn);
-        let audio_backend = self.audio_backend;
-        let audio_sample_rate = self.audio_config.sample_rate;
-        let audio_midi_source = self.loaded_midi.clone();
-        let audio_midi_scan = self.last_midi_scan.clone();
-        let audio_ui_waker = self.ui_waker.clone();
-        let mut audio_was_playing = false;
-        let audio = AudioOutput::open_f32_stream(audio_backend, self.audio_config, move |output| {
-            let _allocation_scope = AllocationScopeGuard::enter(AllocationScope::AudioCallback);
-            let Ok(mut engine) = audio_engine.lock() else {
-                output.fill(0.0);
-                return;
-            };
-            let Ok(mut mixer) = audio_mixer.lock() else {
-                output.fill(0.0);
-                return;
-            };
-            let Ok(midi_strips) = audio_midi_strips.lock() else {
-                output.fill(0.0);
-                return;
-            };
-            let controls = clone_mixer_controls_with_recovery(
-                &audio_controls,
-                audio_render_error_trace.as_ref(),
-                "audio-callback",
-                audio_midi_source.as_deref(),
-            );
-            let Ok(mut scratch) = audio_render_scratch.lock() else {
-                output.fill(0.0);
-                return;
-            };
-            let output_gain = audio_session_output_gain
-                .lock()
-                .map(|gain| *gain)
-                .unwrap_or(1.0);
-            match render_mixed_audio_guarded(
-                &mut engine,
-                &mut mixer,
-                &mut scratch,
-                &controls,
-                output_gain,
-                &audio_soundfont_ids,
-                &midi_strips,
-                output,
-                audio_render_error_trace.as_ref(),
-                RenderFailureContext {
-                    source: "audio-callback",
-                    frames_requested: output.len() / 2,
-                    midi_source: audio_midi_source.as_deref(),
-                    midi_scan: &audio_midi_scan,
-                },
-            ) {
-                Some(report) => {
-                    let rendered_frame_end = audio_frame_clock
-                        .fetch_add(report.frames as u64, Ordering::Relaxed)
-                        .saturating_add(report.frames as u64);
-                    if let Ok(mut snapshot_history) = audio_snapshot.lock() {
-                        snapshot_history.record(
-                            rendered_frame_end,
-                            report.snapshot,
-                            audio_sample_rate,
-                        );
+        self.resolve_session_format();
+        let router = Arc::clone(&self.router);
+        let context = self.output_context();
+
+        let audio =
+            AudioOutput::open_f32_stream(self.audio_backend, self.audio_config, move |output| {
+                let _allocation_scope = AllocationScopeGuard::enter(AllocationScope::AudioCallback);
+                let waker = match router.lock() {
+                    Ok(mut router) => {
+                        let wake = router.render(output, &context);
+                        wake.then(|| router.ui_waker.clone()).flatten()
                     }
-                    if let Ok(mut analyzer) = audio_visualizer.lock() {
-                        let frame = analyzer.ingest_interleaved_stereo(
-                            output,
-                            report.frames as f32 / audio_sample_rate.max(1) as f32,
-                        );
-                        record_analyzer_trace_arc(audio_analyzer_trace.as_ref(), &frame);
+                    Err(_) => {
+                        output.fill(0.0);
+                        None
                     }
-                    if let Ok(mut diagnostics) = audio_render_churn.lock() {
-                        diagnostics.record(report.churn);
-                    }
+                };
+                // Woken outside the router lock so the UI can act on the end immediately.
+                if let Some(waker) = waker {
+                    waker();
                 }
-                None => {
-                    output.fill(0.0);
-                    if let Ok(mut analyzer) = audio_visualizer.lock() {
-                        let frame = analyzer.advance_silence(
-                            output.len() / 2,
-                            (output.len() / 2) as f32 / audio_sample_rate.max(1) as f32,
-                        );
-                        record_analyzer_trace_arc(audio_analyzer_trace.as_ref(), &frame);
-                    }
-                }
-            }
-            let playing_now = engine.state() == PlaybackState::Playing;
-            if playing_now {
-                memory_runtime::note_audio_activity();
-            }
-            drop(scratch);
-            drop(midi_strips);
-            drop(mixer);
-            drop(engine);
-            wake_ui_on_playback_end(&mut audio_was_playing, playing_now, audio_ui_waker.as_ref());
-        })
-        .map_err(FlutzError::Runtime)?;
+            })
+            .map_err(FlutzError::Runtime)?;
         self.audio = Some(audio);
         self.audio_error = None;
         Ok(())
     }
 
+    /// Points the router at the controller's loaded content, dropping any staged source and
+    /// un-adopted handoff. Replaced sources are dropped here, on the control thread.
+    pub(super) fn sync_router_active(&mut self) {
+        self.staged = None;
+        let source = self.current_output_source();
+        let released = match self.router.lock() {
+            Ok(mut router) => router.set_active(source),
+            Err(_) => Vec::new(),
+        };
+        drop(released);
+    }
+
+    pub(super) fn current_output_source(&self) -> OutputSource {
+        if let Some(chiptune) = &self.chiptune {
+            return OutputSource::Chiptune(Arc::clone(chiptune));
+        }
+        if let Some(decoded) = &self.decoded_audio {
+            return OutputSource::Decoded(Arc::clone(decoded));
+        }
+        if let Some(engine) = &self.engine {
+            return OutputSource::Midi(Box::new(MidiOutputSource {
+                engine: Arc::clone(engine),
+                mixer: Arc::clone(&self.mixer),
+                controls: Arc::clone(&self.mixer_controls),
+                strips: Arc::clone(&self.midi_strips),
+                scratch: Arc::clone(&self.render_scratch),
+                churn: Arc::clone(&self.render_churn),
+                soundfont_ids: self.loaded_soundfonts.clone(),
+                midi_source: self.loaded_midi.clone(),
+                midi_scan: self.last_midi_scan.clone(),
+            }));
+        }
+        OutputSource::Silent
+    }
     pub(super) fn record_engine_replacement(&mut self) {
         let Some(engine) = &self.engine else {
             return;
@@ -533,13 +529,8 @@ impl Drop for PlaybackController {
     }
 }
 
-/// Wakes the UI once when the callback observes playback stop by itself, so
-/// playlist advance doesn't wait for the next (possibly slow) repaint.
-fn wake_ui_on_playback_end(was_playing: &mut bool, playing_now: bool, waker: Option<&UiWaker>) {
-    if *was_playing && !playing_now {
-        if let Some(waker) = waker {
-            waker();
-        }
-    }
-    *was_playing = playing_now;
+pub(super) fn lock_router(router: &Mutex<OutputRouter>) -> Result<MutexGuard<'_, OutputRouter>> {
+    router
+        .lock()
+        .map_err(|_| FlutzError::Runtime("output router lock is poisoned".to_owned()))
 }

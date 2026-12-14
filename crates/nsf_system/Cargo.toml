@@ -1,0 +1,38 @@
+[package]
+name = "nsf_system"
+edition.workspace = true
+publish = false
+description = "NSF machine: no-BIOS startup, INIT/PLAY scheduling, clock coordination and expansion routing."
+
+[dependencies]
+nsf_format = { path = "../nsf_format" }
+nes_hardware = { path = "../nes_hardware" }
+nes_cpu = { path = "../nes_cpu" }
+nes_io = { path = "../nes_io" }
+nes_apu = { path = "../nes_apu" }
+nes_mappers = { path = "../nes_mappers", default-features = false }
+nes_expansion_vrc6 = { path = "../nes_expansion_vrc6", optional = true }
+nes_expansion_vrc7 = { path = "../nes_expansion_vrc7", optional = true }
+nes_expansion_fds = { path = "../nes_expansion_fds", optional = true }
+nes_expansion_mmc5 = { path = "../nes_expansion_mmc5", optional = true }
+nes_expansion_n163 = { path = "../nes_expansion_n163", optional = true }
+nes_expansion_s5b = { path = "../nes_expansion_s5b", optional = true }
+
+[dev-dependencies]
+nes_render_authentic = { path = "../nes_render_authentic" }
+nes_render_enhanced = { path = "../nes_render_enhanced" }
+libloading = "0.8"
+serde_json = "1"
+sha2 = "0.10"
+
+[features]
+default = ["vrc6", "vrc7", "fds", "mmc5", "n163", "s5b"]
+vrc6 = ["dep:nes_expansion_vrc6", "nes_mappers/vrc6"]
+vrc7 = ["dep:nes_expansion_vrc7"]
+fds = ["dep:nes_expansion_fds"]
+mmc5 = ["dep:nes_expansion_mmc5"]
+n163 = ["dep:nes_expansion_n163"]
+s5b = ["dep:nes_expansion_s5b"]
+
+[lints]
+workspace = true

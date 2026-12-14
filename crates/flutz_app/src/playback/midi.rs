@@ -49,6 +49,7 @@ impl PlaybackController {
     ) -> Result<String> {
         let _allocation_scope = AllocationScopeGuard::enter(AllocationScope::PlaybackLoad);
         self.decoded_audio = None;
+        self.chiptune = None;
         let scan = analyze_midi_file(&midi_bytes)?;
         let detected_loop_type = scan.detected_loop_type;
         self.last_demand_profile = scan.demand_profile.clone();
@@ -61,28 +62,21 @@ impl PlaybackController {
             &scan.demand_profile,
         );
         let transition = self.capture_render_layer_transition(&midi_bytes, &soundfont_ids);
-        if let Some(audio) = &mut self.audio {
-            if let Err(error) = audio.pause() {
-                self.audio_error = Some(format!("audio pause failed: {error}"));
-            }
-        }
-        memory_runtime::record_audio_working_set();
+        self.pause_device_for_load();
 
-        let config = PlaybackConfig::default();
-        self.audio_config = AudioDeviceConfig {
-            sample_rate: config.sample_rate,
-            channels: 2,
-            internal_block_frames: config.block_frames as u16,
-            ..AudioDeviceConfig::default()
+
+        let config = PlaybackConfig {
+            sample_rate: self.session_sample_rate(),
+            ..PlaybackConfig::default()
         };
-        if let Ok(mut analyzer) = self.visualizer_analyzer.lock() {
-            *analyzer = VisualizerAnalyzer::new(VisualizerAnalyzerConfig::with_sample_rate(
-                self.audio_config.sample_rate,
-            ));
-        }
 
+        let engine_rate_matches = self.engine.as_ref().is_some_and(|engine| {
+            engine
+                .lock()
+                .is_ok_and(|engine| engine.sample_rate() == config.sample_rate)
+        });
         let can_reuse_loaded_engine = self.loaded_soundfonts == soundfont_ids
-            && self.engine.is_some()
+            && engine_rate_matches
             && self.loaded_subset_state_satisfies(&soundfont_ids, &scan.channel_roles)?;
         let mut fallback_note = None::<String>;
         let loaded_midi = if can_reuse_loaded_engine {
@@ -97,7 +91,6 @@ impl PlaybackController {
                 unreachable!("can_reuse_loaded_engine requires an existing playback engine")
             }
         } else {
-            self.audio = None;
             self.audio_error = None;
             let mut attempts = vec![soundfont_ids.clone()];
             if requested_soundfonts.is_empty() {
@@ -211,14 +204,8 @@ impl PlaybackController {
                 FlutzError::Runtime("playback render scratch lock is poisoned".to_owned())
             })?
             .release_capacity();
-        memory_runtime::decay_idle_reuse_preserving(false);
-        memory_runtime::release_after_content_change();
-        *self.latest_snapshot.lock().map_err(|_| {
-            FlutzError::Runtime("realtime mixer snapshot lock is poisoned".to_owned())
-        })? = SnapshotHistory::default();
-        self.reset_visualizer_to_silence();
-        self.rendered_frame_clock.store(0, Ordering::Relaxed);
-        self.reset_flux_guard();
+        self.reset_output_after_load();
+
         self.finish_render_layer_transition(transition)?;
 
         let mut summary = format!(
@@ -316,6 +303,9 @@ impl PlaybackController {
     }
 
     pub fn transport_fraction(&self) -> f32 {
+        if let Some((fraction, ..)) = self.chiptune_transport_values() {
+            return fraction;
+        }
         if let Some(decoded) = &self.decoded_audio {
             return decoded
                 .lock()
@@ -336,6 +326,9 @@ impl PlaybackController {
     }
 
     pub fn transport_tick(&self) -> u64 {
+        if let Some((_, tick, ..)) = self.chiptune_transport_values() {
+            return tick;
+        }
         if let Some(decoded) = &self.decoded_audio {
             return decoded
                 .lock()
@@ -352,6 +345,9 @@ impl PlaybackController {
     }
 
     pub fn seek_transport_fraction(&mut self, fraction: f32) -> Result<()> {
+        if self.chiptune_seek_fraction(fraction)? {
+            return Ok(());
+        }
         if let Some(decoded) = &self.decoded_audio {
             let was_playing = self.playback_active();
             decoded
@@ -374,6 +370,9 @@ impl PlaybackController {
     }
 
     pub fn seek_transport_tick(&mut self, tick: u64) -> Result<()> {
+        if self.chiptune_seek_play_tick(tick)? {
+            return Ok(());
+        }
         if let Some(decoded) = &self.decoded_audio {
             let was_playing = self.playback_active();
             decoded
@@ -396,6 +395,9 @@ impl PlaybackController {
     }
 
     pub fn seek_transport_seconds(&mut self, seconds: f64) -> Result<()> {
+        if self.chiptune_seek_seconds(seconds)? {
+            return Ok(());
+        }
         if let Some(decoded) = &self.decoded_audio {
             let was_playing = self.playback_active();
             decoded
@@ -418,6 +420,9 @@ impl PlaybackController {
     }
 
     pub fn set_loop_enabled(&mut self, enabled: bool) -> Result<()> {
+        if self.chiptune_set_loop_enabled(enabled)? {
+            return Ok(());
+        }
         if let Some(decoded) = &self.decoded_audio {
             decoded
                 .lock()
@@ -436,6 +441,9 @@ impl PlaybackController {
     }
 
     pub fn set_loop_settings(&mut self, settings: PlaybackLoopSettings) -> Result<()> {
+        if self.chiptune_set_loop_enabled(settings.enabled)? {
+            return Ok(());
+        }
         if let Some(decoded) = &self.decoded_audio {
             decoded
                 .lock()

@@ -636,4 +636,20 @@ foreach ($requiredPath in @(
     }
 }
 
+Write-Step 'Fetching and verifying NSF test fixtures'
+$getNsfTestsScript = Join-Path $RepoRoot 'nsf-audio/get-test-files.ps1'
+try {
+    & $getNsfTestsScript
+} catch {
+    throw "nsf-audio/get-test-files.ps1 failed: $_"
+}
+
+Write-Step 'Building NSFPlay nsf2wav reference tool'
+$buildNsf2WavScript = Join-Path $RepoRoot 'crates/nsf_system/examples/nsfplay/build-nsf2wav.ps1'
+try {
+    & $buildNsf2WavScript
+} catch {
+    throw "crates/nsf_system/examples/nsfplay/build-nsf2wav.ps1 failed: $_"
+}
+
 Write-Step "Initialization complete. build.ps1 can now use $Sdl3Root, and build-dat.ps1 can use $DatManifest."

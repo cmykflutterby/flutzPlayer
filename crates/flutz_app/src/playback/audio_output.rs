@@ -297,6 +297,16 @@ pub(super) struct RenderLayerTransition {
 }
 
 impl AudioOutput {
+    pub(super) fn default_device_formats(
+        backend: AudioBackend,
+    ) -> std::result::Result<Vec<AudioDeviceFormat>, String> {
+        match backend {
+            AudioBackend::Sdl3 => SdlAudioOutput::default_device_formats(),
+            #[cfg(windows)]
+            AudioBackend::Wasapi => WasapiAudioOutput::default_device_formats(),
+        }
+    }
+
     pub(super) fn open_f32_stream(
         backend: AudioBackend,
         config: AudioDeviceConfig,

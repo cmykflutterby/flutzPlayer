@@ -9,15 +9,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, MutexGuard,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use flutz_audio_sdl3::{
-    AudioDeviceConfig, AudioDeviceDiagnostics, AudioMemoryHooks, RenderAheadState,
-    RenderAheadTarget, SdlAudioOutput,
+    select_session_format, AudioDeviceConfig, AudioDeviceDiagnostics, AudioDeviceFormat,
+    AudioMemoryHooks, RenderAheadState, RenderAheadTarget, SdlAudioOutput,
 };
 #[cfg(windows)]
 use flutz_audio_wasapi::WasapiAudioOutput;
@@ -58,7 +58,15 @@ use crate::{
 };
 
 mod audio_output;
+mod chiptune;
 mod controller;
+pub use chiptune::{
+    chiptune_channel_label, ChiptuneChannelDisplay, ChiptuneLoopDefaults, ChiptuneLoopStyle,
+    ChiptuneOpenDefaults, ChiptuneRenderProbeReport, ChiptuneTransportMetadata,
+    CHIPTUNE_SILENCE_TIMEOUT_MAX_MS,
+};
+use chiptune::{render_chiptune_stereo, ChiptunePlaybackState, ChiptuneUiView};
+use controller::lock_router;
 mod decoded_audio;
 mod diagnostics;
 use diagnostics::{
@@ -73,14 +81,19 @@ pub use diagnostics::{
     RenderErrorTraceEvent, RustystemRuntimeDiagnostics, SoundFontMetadataDiagnostics,
     VisualizerDebugMetrics,
 };
-mod midi;
 mod idle_memory;
+mod midi;
 use idle_memory::touch_pages;
 pub use idle_memory::PlaybackPrewarmReport;
 mod render;
+mod router;
+pub use router::OutputHandoff;
+use router::{MidiOutputSource, OutputContext, OutputRouter, OutputSource, StagedOutput};
 use render::{render_mixed_audio, MixedAudioRenderReport, PlaybackRenderScratch, SnapshotHistory};
 pub use render::{MixerControlState, RealtimeMixerSnapshot, RealtimeStripSnapshot};
 mod soundfonts;
+mod staging;
+use staging::StagedContent;
 use audio_output::{output_latency_breakdown, AudioOutput, FluxGuard, RenderLayerTransition};
 pub use audio_output::{
     AudioBackend, FluxGuardDecision, FluxGuardDecisionReason, FluxGuardSnapshot,
@@ -121,9 +134,23 @@ pub struct PlaybackController {
     audio_backend: AudioBackend,
     audio: Option<AudioOutput>,
     audio_config: AudioDeviceConfig,
+    /// Output format every source renders at for the controller's lifetime; resolved from the
+    /// device on first use (or set by a probe) so content changes never reopen the device.
+    session_format: Option<AudioDeviceFormat>,
+    /// What the one output callback renders; swapped by loads and by gapless handoffs.
+    router: Arc<Mutex<OutputRouter>>,
+    /// Set while a loader runs against the staging slot: loaders then skip every output-side
+    /// effect (device pause, clock and visualizer resets, router sync, memory release).
+    staging: bool,
+    /// The loaded, started next track waiting for its gapless handoff and adoption.
+    staged: Option<StagedContent>,
     flux_guard: Mutex<FluxGuard>,
     audio_error: Option<String>,
     decoded_audio: Option<Arc<Mutex<DecodedAudioPlaybackState>>>,
+    chiptune: Option<Arc<Mutex<ChiptunePlaybackState>>>,
+    chiptune_ui_view: Mutex<ChiptuneUiView>,
+    chiptune_loop_defaults: ChiptuneLoopDefaults,
+    chiptune_open_defaults: ChiptuneOpenDefaults,
     loaded_midi: Option<PathBuf>,
     loaded_midi_bytes: Option<Vec<u8>>,
     loaded_soundfonts: Vec<String>,

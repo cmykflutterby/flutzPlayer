@@ -7,10 +7,19 @@ edition.workspace = true
 name = "flutz_app"
 
 [dependencies]
+flutz_autoloop = { path = "../flutz_autoloop" }
 flutz_audio_sdl3 = { path = "../flutz_audio_sdl3" }
+flutz_chiptune = { path = "../flutz_chiptune" }
 flutz_core = { path = "../flutz_core" }
 flutz_dat = { path = "../flutz_dat" }
 flutz_fmid = { path = "../flutz_fmid" }
+flutz_format_aac = { path = "../flutz_format_aac" }
+flutz_format_flac = { path = "../flutz_format_flac" }
+flutz_format_midi = { path = "../flutz_format_midi" }
+flutz_format_mp3 = { path = "../flutz_format_mp3" }
+flutz_format_nsf = { path = "../flutz_format_nsf" }
+flutz_format_ogg = { path = "../flutz_format_ogg" }
+flutz_format_pcm = { path = "../flutz_format_pcm" }
 flutz_formats = { path = "../flutz_formats" }
 flutz_fs_sdl3 = { path = "../flutz_fs_sdl3" }
 flutz_media_controls = { path = "../flutz_media_controls" }
@@ -32,6 +41,7 @@ toml = "0.8"
 tikv-jemallocator = { version = "0.6", optional = true }
 tikv-jemalloc-ctl = { version = "0.6", optional = true, features = ["stats", "use_std"] }
 tikv-jemalloc-sys = { version = "0.6", optional = true }
+rubato = "5"
 
 [build-dependencies]
 ico = "0.4"
@@ -74,3 +84,6 @@ workspace = true
 [[bin]]
 name = "flutzplayer"
 path = "src/main.rs"
+
+[dev-dependencies]
+egui_kittest = { version = "0.33.3", features = ["eframe"] }

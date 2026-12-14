@@ -23,7 +23,7 @@ use flutz_app::{
 };
 use flutz_core::default_preset_set;
 use flutz_fmid::{read_fmid, FmidFile, MixerSourceMode};
-use flutz_formats::{builtin_registry, DecodedAudioStreamSource};
+use flutz_formats::DecodedAudioStreamSource;
 
 #[cfg(feature = "jemalloc-memory")]
 #[global_allocator]
@@ -332,7 +332,7 @@ fn decoded_content_change_checks(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let before = playback.debug_metrics();
     let purges_before = domain_purges(&memory_runtime::snapshot(), "playback.load");
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
     let extension = input
         .extension()
         .and_then(|extension| extension.to_str())

@@ -1,12 +1,18 @@
 use std::{collections::BTreeMap, path::Path};
 
 use flutz_app::playlist::{PlaylistEntry, PlaylistRepeatMode, PlaylistState};
-use flutz_formats::builtin_registry;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut playlist = PlaylistState::default();
+    if playlist.repeat_mode != PlaylistRepeatMode::Playlist || !playlist.loop_enabled {
+        return Err(format!(
+            "new playlists should repeat the playlist: repeat={:?} loop_enabled={}",
+            playlist.repeat_mode, playlist.loop_enabled
+        )
+        .into());
+    }
+    println!("scenario=default-repeat repeat=playlist loop_enabled=true status=ok");
     playlist.shuffle_seed = 0xC0FFEE_u64;
-    playlist.repeat_mode = PlaylistRepeatMode::Playlist;
 
     for path in [
         "MIDI Files/rendering-parity-midi/smb-fx-test.fmid",
@@ -81,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn classify_entry(entry: &PlaylistEntry) -> String {
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
     entry
         .file_path
         .extension()
@@ -92,7 +98,7 @@ fn classify_entry(entry: &PlaylistEntry) -> String {
 }
 
 fn is_supported_playlist_entry(path: &Path) -> bool {
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| registry.find_by_extension(ext).is_some())

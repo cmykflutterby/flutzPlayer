@@ -1,0 +1,11 @@
+[package]
+name = "nes_expansion_s5b"
+edition.workspace = true
+publish = false
+description = "Sunsoft 5B expansion sound hardware model."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

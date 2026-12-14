@@ -506,6 +506,14 @@ fn draw_global_controls(ui: &mut egui::Ui, app: &mut FlutzDesktopApp) {
                     app.set_loop_count(loop_count);
                 }
             });
+            if app.active_mastering_capability()
+                == flutz_formats::MasteringCapability::DecodedAudioPeq
+            {
+                ui.horizontal(|ui| {
+                    ui.label("Pairs");
+                    crate::ui::loop_detection_controls::draw_loop_detection_controls(ui, app);
+                });
+            }
         });
 
         ui.group(|ui| {

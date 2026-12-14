@@ -8,7 +8,6 @@ use std::{
     ptr, slice,
 };
 
-use flutz_formats::builtin_registry;
 use windows_sys::Win32::{
     Foundation::ERROR_FILE_NOT_FOUND,
     System::Registry::{
@@ -79,7 +78,7 @@ pub fn ensure_file_associations() -> io::Result<()> {
 }
 
 pub fn file_association_specs() -> Vec<FileAssociationSpec> {
-    let mut specs = builtin_registry()
+    let mut specs = crate::app_format_registry()
         .descriptors()
         .iter()
         .flat_map(|descriptor| {

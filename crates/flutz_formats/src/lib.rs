@@ -9,12 +9,17 @@ pub use decode::{
     DecodedAudioStreamConfig, DecodedAudioStreamMetadata, DecodedAudioStreamSession,
     DecodedAudioStreamSource, DecodedAudioStreamWindow, DecodedAudioSummary,
 };
+pub use flutz_peq::{
+    deserialize_preset_toml, serialize_preset_toml, PeqConfig, PeqPresetFile, PresetMetadata,
+};
 pub use model::{
     BackendKind, ContentKind, LoopMode, LoopUnit, MasteringCapability, MediaLoop, MetadataField,
     NativeMetadata, TrackMetadata,
 };
-pub use registry::{builtin_registry, FormatDescriptor, FormatRegistry};
+pub use registry::{FormatDescriptor, FormatRegistry};
 pub use wrapper::{
-    read_flutz_wrapper, write_flutz_wrapper, FlutzAudioWrapper, SourceAudioBlock, UnknownBlock,
-    WrapperChunkId,
+    read_flutz_wrapper, read_flutz_wrapper_with_report, write_flutz_wrapper,
+    write_flutz_wrapper_with_report, FlutzAudioWrapper, LoopPairList, LoopPairRecord,
+    LoopPairSelectionIssue, SourceAudioBlock, UnknownBlock, WrapperChunkId, WrapperReadReport,
+    WrapperWarning, WrapperWriteReport,
 };

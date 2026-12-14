@@ -1,0 +1,11 @@
+[package]
+name = "flutz_format_midi"
+version = "0.1.0"
+edition.workspace = true
+description = "MIDI and FMID format registration for flutzPlayer."
+
+[dependencies]
+flutz_formats = { path = "../flutz_formats" }
+
+[lints]
+workspace = true

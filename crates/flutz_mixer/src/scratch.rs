@@ -33,54 +33,20 @@ pub struct MixerScratchStats {
     pub active_ids_bytes: usize,
 }
 impl MixerAllocationStats {
-    pub(super) fn new(
+    /// Stats for a block whose working buffers all came from retained scratch; only the
+    /// returned output/report buffers (added by [`Self::with_return_allocations`]) allocate.
+    pub(super) fn from_scratch(
         processed_inputs: usize,
-        output_bytes: usize,
-        reports_bytes: usize,
-        input_meters_bytes: usize,
-        prepared_vec_bytes: usize,
-        prepared_rendered_frame_bytes: usize,
-        smart_mix_contribution_bytes: usize,
-        smart_mix_gain_bytes: usize,
         scratch_growth_bytes: usize,
         retained_scratch_bytes: usize,
         retained_scratch_prepared_frame_bytes: usize,
     ) -> Self {
-        let allocated_bytes = output_bytes
-            .saturating_add(reports_bytes)
-            .saturating_add(input_meters_bytes)
-            .saturating_add(prepared_vec_bytes)
-            .saturating_add(prepared_rendered_frame_bytes)
-            .saturating_add(smart_mix_contribution_bytes)
-            .saturating_add(smart_mix_gain_bytes);
-        let allocation_events = [
-            output_bytes,
-            reports_bytes,
-            input_meters_bytes,
-            prepared_vec_bytes,
-            prepared_rendered_frame_bytes,
-            smart_mix_contribution_bytes,
-            smart_mix_gain_bytes,
-        ]
-        .into_iter()
-        .filter(|bytes| *bytes > 0)
-        .count();
         Self {
             processed_inputs,
-            allocation_events,
-            deallocation_events: allocation_events,
-            allocated_bytes,
-            deallocated_bytes: allocated_bytes,
-            output_bytes,
-            reports_bytes,
-            input_meters_bytes,
-            prepared_vec_bytes,
-            prepared_rendered_frame_bytes,
-            smart_mix_contribution_bytes,
-            smart_mix_gain_bytes,
             scratch_growth_bytes,
             retained_scratch_bytes,
             retained_scratch_prepared_frame_bytes,
+            ..Self::default()
         }
     }
 

@@ -1,5 +1,7 @@
 use super::mixer_state::soundfont_rows_from_catalog;
-use super::persistence::{default_fmid_file_name, default_wrapped_audio_file_name};
+use super::persistence::{
+    default_fmid_file_name, default_fns_file_name, default_wrapped_audio_file_name,
+};
 use super::*;
 mod jobs;
 pub(super) use jobs::{
@@ -50,7 +52,7 @@ impl FlutzDesktopApp {
         match extension.as_deref() {
             Some("fplist") => self.load_fplist_path(path),
             Some(ext) => {
-                let registry = builtin_registry();
+                let registry = app_format_registry();
                 match registry.find_by_extension(ext).copied() {
                     Some(descriptor) if descriptor.content_kind == ContentKind::Fmid => {
                         self.load_fmid_path(path);
@@ -63,6 +65,9 @@ impl FlutzDesktopApp {
                         if resume_after_load && self.has_loaded_project() {
                             self.play();
                         }
+                    }
+                    Some(descriptor) if descriptor.content_kind == ContentKind::Chiptune => {
+                        self.load_chiptune_path(path, descriptor, resume_after_load, false)
                     }
                     Some(descriptor)
                         if descriptor.mastering == MasteringCapability::DecodedAudioPeq =>
@@ -94,7 +99,13 @@ impl FlutzDesktopApp {
             .map(PathBuf::from)
             .filter(|path| self.can_save_project_to_existing_path(path));
 
-        if let Some(path) = path {
+        if self.chiptune_loaded() {
+            if let Some(path) = path {
+                self.save_project_to_path(path);
+            } else {
+                self.save_project_as();
+            }
+        } else if let Some(path) = path {
             self.save_project_to_path(path);
         } else {
             self.save_project_as();
@@ -104,6 +115,21 @@ impl FlutzDesktopApp {
 
     pub fn save_project_as(&mut self) {
         let trace = self.begin_user_trace("file.save_as");
+        if self.chiptune_loaded() {
+            let default_name = default_fns_file_name(self.project_title());
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("FNS chiptune project", &["fns"])
+                .set_file_name(&default_name)
+                .save_file()
+            else {
+                self.set_status("Save As canceled");
+                self.finish_user_trace(trace, "file.save_as", "canceled");
+                return;
+            };
+            self.save_project_to_path(path);
+            self.finish_user_trace(trace, "file.save_as", "completed");
+            return;
+        }
         let (filter_name, extensions, default_name) = self.save_as_dialog_spec();
         let Some(path) = rfd::FileDialog::new()
             .add_filter(&filter_name, &extensions)
@@ -119,6 +145,26 @@ impl FlutzDesktopApp {
     }
 
     pub fn load_midi_path(&mut self, path: PathBuf) {
+        self.load_midi_path_with(path, false);
+    }
+
+    /// Default-preset soundfonts a plain MIDI file loads with.
+    pub(super) fn default_preset_soundfont_ids(&self) -> Vec<String> {
+        let preset = self
+            .preset_set
+            .find_preset(&self.default_preset_id)
+            .unwrap_or_else(|| self.preset_set.default_preset());
+        preset
+            .font_ids
+            .iter()
+            .map(|font_id| (*font_id).to_owned())
+            .collect()
+    }
+
+    /// Loads a MIDI file, adopting its gapless stage when one exists (see
+    /// `adopt_staged_playback` for when `autoplay` matters).
+    pub(super) fn load_midi_path_with(&mut self, path: PathBuf, autoplay: bool) {
+        let content_generation = self.begin_content_generation();
         let trace = self.begin_user_trace("file.load_midi");
         let path_display = path.display().to_string();
         self.log_midi_mapping_scan_start("file.load_midi", &path_display);
@@ -131,7 +177,11 @@ impl FlutzDesktopApp {
             .iter()
             .map(|font_id| (*font_id).to_owned())
             .collect::<Vec<_>>();
-        match self.playback.load_midi_file(&path, &selected_soundfonts) {
+        let loaded = match self.adopt_staged_playback(&path, autoplay) {
+            Some(summary) => Ok(summary),
+            None => self.playback.load_midi_file(&path, &selected_soundfonts),
+        };
+        match loaded {
             Ok(message) => {
                 self.project_title = path
                     .file_name()
@@ -139,12 +189,15 @@ impl FlutzDesktopApp {
                     .map(str::to_owned)
                     .unwrap_or_else(|| "Loaded MIDI".to_owned());
                 self.loaded_content = Some(LoadedContentState {
+                    generation: content_generation,
                     kind: ContentKind::Midi,
                     format_id: "midi".to_owned(),
                     friendly_name: "MIDI sequence".to_owned(),
                     mastering: MasteringCapability::MidiMastering,
                     wrapped_extension: Some("fmid".to_owned()),
                     decoded_wrapper: None,
+                    loop_pairs_usable: false,
+                    loop_pair_warning: None,
                     decoded_source_path: None,
                     decoded_source_bytes: None,
                 });
@@ -179,6 +232,46 @@ impl FlutzDesktopApp {
     }
 
     pub fn load_fmid_path(&mut self, path: PathBuf) {
+        self.load_fmid_path_with(path, false);
+    }
+
+    /// Soundfonts an FMID project requests, plus a warning when its preset was unavailable.
+    pub(super) fn fmid_requested_soundfonts(&self, fmid: &FmidFile) -> (Vec<String>, Option<String>) {
+        match &fmid.mixer_source_mode {
+            MixerSourceMode::Custom => (
+                fmid.soundfonts
+                    .iter()
+                    .map(|slot| slot.internal_id.clone())
+                    .collect::<Vec<_>>(),
+                None,
+            ),
+            MixerSourceMode::PresetDefault(preset_id) => {
+                let preset = self
+                    .preset_set
+                    .find_preset(preset_id)
+                    .unwrap_or_else(|| self.preset_set.default_preset());
+                let message = if preset.id == preset_id {
+                    None
+                } else {
+                    Some(format!(
+                        "Preset {preset_id} was unavailable; loaded default preset {}",
+                        preset.display_name
+                    ))
+                };
+                (
+                    preset
+                        .font_ids
+                        .iter()
+                        .map(|font_id| (*font_id).to_owned())
+                        .collect::<Vec<_>>(),
+                    message,
+                )
+            }
+        }
+    }
+
+    pub(super) fn load_fmid_path_with(&mut self, path: PathBuf, autoplay: bool) {
+        let content_generation = self.begin_content_generation();
         let trace = self.begin_user_trace("file.load_fmid");
         let path_display = path.display().to_string();
         self.log_midi_mapping_scan_start("file.load_fmid", &path_display);
@@ -200,45 +293,21 @@ impl FlutzDesktopApp {
             }
         };
 
-        let (requested_soundfonts, preset_mode_message) = match &fmid.mixer_source_mode {
-            MixerSourceMode::Custom => (
-                fmid.soundfonts
-                    .iter()
-                    .map(|slot| slot.internal_id.clone())
-                    .collect::<Vec<_>>(),
-                None,
-            ),
-            MixerSourceMode::PresetDefault(preset_id) => {
-                let preset = self
-                    .preset_set
-                    .find_preset(preset_id)
-                    .unwrap_or_else(|| self.preset_set.default_preset());
-                let message = if preset.id == preset_id {
-                    None
-                } else {
-                    Some(format!(
-                        "Preset {preset_id} was unavailable; loaded default preset {}",
-                        preset.display_name
-                    ))
-                };
-                self.missing_preset_warning = message.clone();
-                (
-                    preset
-                        .font_ids
-                        .iter()
-                        .map(|font_id| (*font_id).to_owned())
-                        .collect::<Vec<_>>(),
-                    message,
-                )
-            }
-        };
+        let (requested_soundfonts, preset_mode_message) = self.fmid_requested_soundfonts(&fmid);
+        if matches!(fmid.mixer_source_mode, MixerSourceMode::PresetDefault(_)) {
+            self.missing_preset_warning = preset_mode_message.clone();
+        }
         self.soundfonts = self.soundfont_rows_for_ids(&requested_soundfonts);
 
-        match self.playback.load_midi_bytes(
-            fmid.midi_bytes.clone(),
-            fmid.project.source_midi_filename.clone(),
-            &requested_soundfonts,
-        ) {
+        let loaded = match self.adopt_staged_playback(&path, autoplay) {
+            Some(summary) => Ok(summary),
+            None => self.playback.load_midi_bytes(
+                fmid.midi_bytes.clone(),
+                fmid.project.source_midi_filename.clone(),
+                &requested_soundfonts,
+            ),
+        };
+        match loaded {
             Ok(message) => {
                 self.project_title = if fmid.project.project_name.is_empty() {
                     path.file_name()
@@ -249,12 +318,15 @@ impl FlutzDesktopApp {
                     fmid.project.project_name.clone()
                 };
                 self.loaded_content = Some(LoadedContentState {
+                    generation: content_generation,
                     kind: ContentKind::Fmid,
                     format_id: "fmid".to_owned(),
                     friendly_name: "Flutz MIDI project".to_owned(),
                     mastering: MasteringCapability::MidiMastering,
                     wrapped_extension: Some("fmid".to_owned()),
                     decoded_wrapper: None,
+                    loop_pairs_usable: false,
+                    loop_pair_warning: None,
                     decoded_source_path: None,
                     decoded_source_bytes: None,
                 });
@@ -308,11 +380,13 @@ impl FlutzDesktopApp {
         resume_after_load: bool,
         playlist_entry_load: bool,
     ) {
+        let content_generation = self.begin_content_generation();
         let trace = self.begin_user_trace("file.load_decoded_audio");
         let token = DECODED_AUDIO_LOAD_TOKEN.fetch_add(1, Ordering::Relaxed) + 1;
         let (sender, receiver) = mpsc::channel();
         self.pending_decoded_audio_load = Some(PendingDecodedAudioLoad {
             token,
+            content_generation,
             receiver,
             resume_after_load,
             playlist_entry_load,
@@ -321,6 +395,9 @@ impl FlutzDesktopApp {
         let spawn_result = thread::Builder::new()
             .name("flutz-decoded-load".to_owned())
             .spawn(move || {
+                let _memory = crate::memory_runtime::bind_worker_thread(
+                    crate::memory_runtime::MemoryDomain::FileLoad,
+                );
                 let result = prepare_decoded_audio_load_job(token, path, descriptor);
                 let _ = sender.send(result);
             });
@@ -339,6 +416,7 @@ impl FlutzDesktopApp {
             return;
         };
         let token = pending.token;
+        let content_generation = pending.content_generation;
         let resume_after_load = pending.resume_after_load;
         let playlist_entry_load = pending.playlist_entry_load;
         let result = match pending.receiver.try_recv() {
@@ -351,7 +429,9 @@ impl FlutzDesktopApp {
             }
         };
         self.pending_decoded_audio_load = None;
-        if result.token != token || result.token != DECODED_AUDIO_LOAD_TOKEN.load(Ordering::Relaxed)
+        if result.token != token
+            || result.token != DECODED_AUDIO_LOAD_TOKEN.load(Ordering::Relaxed)
+            || content_generation != self.content_generation
         {
             return;
         }
@@ -374,8 +454,10 @@ impl FlutzDesktopApp {
             source_bytes,
             error,
             error_stage,
+            wrapper_warnings,
             ..
         } = result;
+        let wrapper_warning = wrapper_warning_status(&wrapper_warnings);
         if let Some(error) = error {
             self.set_status(format!("decoded audio {error_stage} failed: {error}"));
             return false;
@@ -384,20 +466,26 @@ impl FlutzDesktopApp {
             self.set_status("decoded audio load did not produce wrapper metadata");
             return false;
         };
-        let Some(stream_source) = stream_source else {
-            self.set_status("decoded audio load did not produce a stream source");
-            return false;
+        let loaded = match self.adopt_staged_playback(&path, resume_after_load) {
+            Some(summary) => Ok(summary),
+            None => {
+                let Some(stream_source) = stream_source else {
+                    self.set_status("decoded audio load did not produce a stream source");
+                    return false;
+                };
+                self.playback.load_decoded_audio_stream(
+                    path.clone(),
+                    descriptor.id,
+                    descriptor.friendly_name,
+                    stream_source,
+                    wrapper.peq.clone(),
+                )
+            }
         };
-
-        match self.playback.load_decoded_audio_stream(
-            path.clone(),
-            descriptor.id,
-            descriptor.friendly_name,
-            stream_source,
-            wrapper.peq.clone(),
-        ) {
+        match loaded {
             Ok(message) => {
                 self.loaded_content = Some(LoadedContentState {
+                    generation: self.content_generation,
                     kind: if is_wrapped {
                         ContentKind::DecodedAudioWrapper
                     } else {
@@ -410,6 +498,8 @@ impl FlutzDesktopApp {
                         .wrapped_extensions
                         .first()
                         .map(|extension| (*extension).to_owned()),
+                    loop_pairs_usable: wrapper.loop_pairs.is_none(),
+                    loop_pair_warning: wrapper_warning.clone(),
                     decoded_wrapper: Some(wrapper.clone()),
                     decoded_source_path: (!is_wrapped).then(|| path.clone()),
                     decoded_source_bytes: source_bytes,
@@ -435,7 +525,16 @@ impl FlutzDesktopApp {
                 self.reset_strip_layout();
                 self.sync_playback_controls();
                 self.dirty = !is_wrapped;
-                self.set_status(message);
+                if let Some(warning) = wrapper_warning {
+                    self.set_status(format!("{message}. Wrapper loop-pair warning: {warning}"));
+                } else {
+                    self.set_status(message);
+                }
+                if wrapper.loop_pairs.is_some() {
+                    self.schedule_saved_loop_list_validation();
+                } else {
+                    self.loop_detection_status = LoopDetectionStatus::Idle;
+                }
                 if resume_after_load {
                     self.play();
                 }
@@ -586,7 +685,7 @@ impl FlutzDesktopApp {
 
     pub(super) fn playlist_dialog_extensions() -> Vec<String> {
         let mut extensions = Vec::new();
-        for descriptor in builtin_registry().descriptors() {
+        for descriptor in app_format_registry().descriptors() {
             extensions.extend(
                 descriptor
                     .extensions

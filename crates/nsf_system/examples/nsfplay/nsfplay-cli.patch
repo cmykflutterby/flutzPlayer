@@ -1,0 +1,250 @@
+diff --git a/contrib/nsf2wav.cpp b/contrib/nsf2wav.cpp
+--- a/contrib/nsf2wav.cpp
++++ b/contrib/nsf2wav.cpp
+@@ -20,6 +20,9 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <string>
++#include <utility>
++#include <vector>
+ 
+ #include "../xgm/xgm.h"
+ 
+@@ -49,6 +52,11 @@ struct Nsf2WavOptions {
+     double samplerate = xgm::DEFAULT_RATE;
+     int track = 1;
+     bool quiet = false;
++    // nsfplay-cli.patch: --config KEY=VALUE overrides, applied in order.
++    std::vector<std::pair<std::string, std::string>> config;
++    // nsfplay-cli.patch: explicit -l/-f take precedence over NSFe/M3U times.
++    bool length_set = false;
++    bool fade_set = false;
+ };
+ 
+ void Usage(FILE *output, int exit_code, const xgm::NSF &nsf) {
+@@ -77,6 +85,11 @@ Options:
+  -q, --quiet             Suppress all non-error output.
+  -s, --samplerate=%-6.0f The audio sample rate.
+  -t, --track=%-11d Track number, starting with 1.
++ -C, --config=KEY=VALUE  Set an NSFPlay configuration value (repeatable). Applied
++                         after nsf2wav's own defaults; unknown keys are an error.
++                         Use -C PLAY_ADVANCE=1 to disable the player's own fade.
++
++Explicit -l/-f take precedence over NSFe/M3U track times.
+ )",
+         progname, defaults.channels, defaults.fade_ms, defaults.length_ms,
+         defaults.samplerate, defaults.track);
+@@ -92,23 +105,26 @@ Nsf2WavOptions ParseOptions(int *argc, char ***argv, const xgm::NSF &nsf) {
+         { "samplerate", required_argument, nullptr, 's' },
+         { "channels", required_argument, nullptr, 'c' },
+         { "quiet", no_argument, nullptr, 'q' },
++        { "config", required_argument, nullptr, 'C' },
+         { nullptr, 0, nullptr, 0 }
+     };
+     Nsf2WavOptions options(nsf);
+     int ch = 0;
+-    while ((ch = getopt_long(*argc, *argv, "hl:s:f:c:", longopts, NULL)) != -1) {
++    while ((ch = getopt_long(*argc, *argv, "hl:s:f:c:t:qC:", longopts, NULL)) != -1) {
+         switch (ch) {
+         case 'q':
+             options.quiet = true;
+             break;
+         case 'l':
+             options.length_ms = std::stoi(optarg);
++            options.length_set = true;
+             break;
+         case 't':
+             options.track = std::stoi(optarg);
+             break;
+         case 'f':
+             options.fade_ms = std::stoi(optarg);
++            options.fade_set = true;
+             break;
+         case 's':
+             options.samplerate = std::stod(optarg);
+@@ -116,6 +132,13 @@ Nsf2WavOptions ParseOptions(int *argc, char ***argv, const xgm::NSF &nsf) {
+         case 'c':
+             options.channels = std::stoi(optarg);
+             break;
++        case 'C': {
++            std::string arg(optarg);
++            std::string::size_type eq = arg.find('=');
++            if (eq == std::string::npos || eq == 0) Usage(stderr, EX_USAGE, nsf);
++            options.config.emplace_back(arg.substr(0, eq), arg.substr(eq + 1));
++            break;
++        }
+         case 'h':
+             Usage(stdout, EXIT_SUCCESS, nsf);
+         default:
+@@ -281,7 +304,9 @@ int main(int argc, char *argv[]) {
+         nsfe_i = i;
+     }
+ 
+-    if (!nsf.playlist_mode && nsf.nsfe_entry[nsfe_i].time >= 0) {
++    if (options.length_set) {
++        /* explicit -l wins (nsfplay-cli.patch) */
++    } else if (!nsf.playlist_mode && nsf.nsfe_entry[nsfe_i].time >= 0) {
+         options.length_ms = nsf.nsfe_entry[nsfe_i].time;
+     } else if (nsf.time_in_ms >= 0) {
+         options.length_ms = nsf.time_in_ms;
+@@ -293,7 +318,9 @@ int main(int argc, char *argv[]) {
+           options.length_ms);
+     }
+ 
+-    if (!nsf.playlist_mode && nsf.nsfe_entry[nsfe_i].fade >= 0) {
++    if (options.fade_set) {
++        /* explicit -f wins (nsfplay-cli.patch) */
++    } else if (!nsf.playlist_mode && nsf.nsfe_entry[nsfe_i].fade >= 0) {
+         options.fade_ms = nsf.nsfe_entry[nsfe_i].fade;
+     } else if (nsf.fade_in_ms >= 0) {
+         options.fade_ms = nsf.fade_in_ms;
+@@ -317,6 +344,13 @@ int main(int argc, char *argv[]) {
+     config["MASTER_VOLUME"] = 256; /* default volume = 128 */
+     config["APU2_OPTION5"] = 0; /* disable randomized noise phase at reset */
+     config["APU2_OPTION7"] = 0; /* disable randomized tri phase at reset */
++    for (const auto &kv : options.config) {
++        if (!config.HasValue(kv.first)) {
++            fprintf(stderr, "error: unknown config key %s\n", kv.first.c_str());
++            return EX_USAGE;
++        }
++        config[kv.first] = kv.second;
++    }
+ 
+     player.SetConfig(&config);
+     if(!player.Load(&nsf)) {
+diff --git a/xgm/devices/Misc/log_cpu.h b/xgm/devices/Misc/log_cpu.h
+--- a/xgm/devices/Misc/log_cpu.h
++++ b/xgm/devices/Misc/log_cpu.h
+@@ -28,6 +28,7 @@ public:
+     void Init (UINT8 reg_a, UINT8 reg_x);
+     void Play ();
++    void SetCycleCount (unsigned long long cycle_count_);
+     void SetCPU (NES_CPU* c);
+     void SetNSF (NSF* n);
+ 
+@@ -39,6 +40,7 @@ protected:
+     char* filename;
+     UINT32 frame_count;
++    unsigned long long cycle_count;
+ 	NES_CPU* cpu;
+     NSF* nsf;
+     UINT8 bank[8];
+diff --git a/xgm/devices/Misc/log_cpu.cpp b/xgm/devices/Misc/log_cpu.cpp
+--- a/xgm/devices/Misc/log_cpu.cpp
++++ b/xgm/devices/Misc/log_cpu.cpp
+@@ -19,6 +19,7 @@ CPULogger::CPULogger()
+     filename = NULL;
+     frame_count = 0;
++    cycle_count = 0;
+     cpu = NULL;
+ }
+@@ -67,7 +68,7 @@ bool CPULogger::Write (UINT32 adr, UINT32 val, UINT32 id)
+ 
+     if (file)
+-        ::fprintf(file, "WRITE(%04X,%02X)\n", adr, val);
++        ::fprintf(file, "WRITE(%04X,%02X,%llu)\n", adr, val, cycle_count);
+ 
+     return false;
+ }
+@@ -82,7 +83,7 @@ bool CPULogger::Read (UINT32 adr, UINT32 & val, UINT32 id)
+     }
+ 
+     if (log_level > 2 && file)
+-        ::fprintf(file, "READ(%04X)\n", adr);
++        ::fprintf(file, "READ(%04X,%llu)\n", adr, cycle_count);
+     return false;
+ }
+@@ -174,12 +175,17 @@ void CPULogger::Init (UINT8 reg_a, UINT8 reg_x)
+     }
+ 
+     if (file)
+-        ::fprintf(file, "INIT(%02X,%02X)\n", reg_a, reg_x);
++        ::fprintf(file, "INIT(%02X,%02X,%llu)\n", reg_a, reg_x, cycle_count);
+ }
+ 
+ void CPULogger::Play ()
+ {
+     if (file && (log_level != 4 || frame_count == 0))
+-        ::fprintf(file, "PLAY(%d)\n", frame_count);
++        ::fprintf(file, "PLAY(%d,%llu)\n", frame_count, cycle_count);
+     ++frame_count;
+ }
+ 
++void CPULogger::SetCycleCount (unsigned long long cycle_count_)
++{
++    cycle_count = cycle_count_;
++}
++
+ void CPULogger::SetCPU (NES_CPU* c)
+ {
+     cpu = c;
+diff --git a/xgm/devices/CPU/nes_cpu.h b/xgm/devices/CPU/nes_cpu.h
+--- a/xgm/devices/CPU/nes_cpu.h
++++ b/xgm/devices/CPU/nes_cpu.h
+@@ -39,6 +39,7 @@ protected:
+   UINT32 irqs;
+   unsigned int stolen_cycles;
++  unsigned long long total_cycles;
+   bool enable_irq;
+   bool enable_nmi;
+   bool extra_init;
+diff --git a/xgm/devices/CPU/nes_cpu.cpp b/xgm/devices/CPU/nes_cpu.cpp
+--- a/xgm/devices/CPU/nes_cpu.cpp
++++ b/xgm/devices/CPU/nes_cpu.cpp
+@@ -85,6 +85,7 @@ NES_CPU::NES_CPU (double clock)
+   irqs = 0;
+   enable_irq = true;
+   enable_nmi = false;
++  total_cycles = 0;
+   nsf2_bits = 0;
+   nsf2_irq = NULL;
+ }
+@@ -143,6 +144,7 @@ int NES_CPU::Exec (int clocks)
+ 
+ 		Uword clock_start = context.clock;
++        if (log_cpu) log_cpu->SetCycleCount(total_cycles + context.clock);
+ 		if (!breaked)
+ 		{
+ 			//DEBUG_OUT("PC: 0x%04X\n", context.PC);
+@@ -162,6 +164,8 @@ int NES_CPU::Exec (int clocks)
+ 			if (play_addr >= 0)
+ 			{
+ 				if (log_cpu)
++                    log_cpu->SetCycleCount(total_cycles + context.clock);
++                if (log_cpu)
+ 					log_cpu->Play();
+ 				run_from (play_addr);
+ 			}
+@@ -174,6 +178,8 @@ int NES_CPU::Exec (int clocks)
+ 					if (enable_nmi)
+ 					{
+ 						if (log_cpu)
++                            log_cpu->SetCycleCount(total_cycles + context.clock);
++                        if (log_cpu)
+ 							log_cpu->Play();
+ 						context.iRequest |= IRQ_NMI;
+ 						breaked = false;
+@@ -190,7 +196,10 @@ int NES_CPU::Exec (int clocks)
+ 
+ 	fclocks_left_in_frame -= (context.clock << FRAME_FIXED);
+ 
++    total_cycles += context.clock;
++    if (log_cpu) log_cpu->SetCycleCount(total_cycles);
++
+ 	return context.clock; // return actual number of clocks executed
+ }
+@@ -251,6 +260,8 @@ void NES_CPU::Reset ()
+   context.PC = breakpoint = 0xffff;
+   context.illegal = 0;
+   breaked = false;
++  total_cycles = 0;
++  if (log_cpu) log_cpu->SetCycleCount(total_cycles);
+   irqs = 0;
+   stolen_cycles = 0;
+   play_ready = false;
+@@ -310,6 +321,8 @@ void NES_CPU::Start (
+ 	if (log_cpu)
++        log_cpu->SetCycleCount(total_cycles);
++    if (log_cpu)
+ 		log_cpu->Init(song, region);

@@ -1,0 +1,8 @@
+[package]
+name = "nes_hardware"
+edition.workspace = true
+publish = false
+description = "Shared NES/Famicom hardware contracts: clocks, timestamps, bus types, chip and channel IDs, and audio observation events."
+
+[lints]
+workspace = true

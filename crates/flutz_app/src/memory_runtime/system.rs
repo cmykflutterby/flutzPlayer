@@ -25,6 +25,16 @@ pub(super) fn bind_thread_to_arena(_arena: usize) -> Result<(), String> {
 }
 
 #[cfg(not(feature = "jemalloc-memory"))]
+pub(super) fn current_thread_arena() -> Result<usize, String> {
+    Ok(0)
+}
+
+#[cfg(not(feature = "jemalloc-memory"))]
+pub(super) fn flush_thread_cache() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(feature = "jemalloc-memory"))]
 pub(super) fn decay_arena(_arena: usize) -> Result<(), String> {
     Ok(())
 }

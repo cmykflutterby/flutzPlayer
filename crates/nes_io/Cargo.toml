@@ -1,0 +1,11 @@
+[package]
+name = "nes_io"
+edition.workspace = true
+publish = false
+description = "Reusable NES CPU address decoding, bus-device dispatch and open-bus modeling."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

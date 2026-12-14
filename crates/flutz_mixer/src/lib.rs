@@ -1,6 +1,7 @@
 mod block;
 pub mod effects;
 mod engine;
+mod identity;
 pub mod master;
 pub mod meters;
 pub mod normalization;

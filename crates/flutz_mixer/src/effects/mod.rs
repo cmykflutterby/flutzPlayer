@@ -32,19 +32,10 @@ impl LimiterControls {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct ThreeBandEqState {
     left: EqChannelState,
     right: EqChannelState,
-}
-
-impl Default for ThreeBandEqState {
-    fn default() -> Self {
-        Self {
-            left: EqChannelState::default(),
-            right: EqChannelState::default(),
-        }
-    }
 }
 
 impl ThreeBandEqState {

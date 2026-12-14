@@ -7,6 +7,7 @@ pub(super) fn run() -> Result<()> {
 
     let debug_memory_requested = env::args().skip(1).any(|arg| arg == "--debug-memory");
     memory_runtime::initialize_from_env(debug_memory_requested);
+    let _memory_domain = memory_runtime::bind_current_thread(memory_runtime::MemoryDomain::App);
 
     let args = env::args().skip(1).collect::<Vec<_>>();
     let launched_from_terminal = launched_from_terminal();
@@ -441,7 +442,7 @@ fn tool_help(default_data_dir: &Path) -> String {
 }
 
 fn gui_launch_input_summary() -> String {
-    let mut extensions = builtin_registry()
+    let mut extensions = app_format_registry()
         .descriptors()
         .iter()
         .flat_map(|descriptor| {

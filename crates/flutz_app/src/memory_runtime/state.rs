@@ -1,14 +1,14 @@
 #[cfg(feature = "jemalloc-memory")]
 use super::jemalloc::{
     arena_page_bytes, bind_thread_to_arena, configure_arena, configure_global, create_arena,
-    decay_arena, prewarm_arena, purge_arena, read_totals,
+    current_thread_arena, decay_arena, flush_thread_cache, prewarm_arena, purge_arena, read_totals,
 };
 use super::json::{domain_json, escape_json, os_json, totals_json};
 use super::system::read_os_memory;
 #[cfg(not(feature = "jemalloc-memory"))]
 use super::system::{
     arena_page_bytes, bind_thread_to_arena, configure_arena, configure_global, create_arena,
-    decay_arena, prewarm_arena, purge_arena, read_totals,
+    current_thread_arena, decay_arena, flush_thread_cache, prewarm_arena, purge_arena, read_totals,
 };
 use super::*;
 
@@ -16,10 +16,12 @@ use super::*;
 pub const PREWARM_MAX_BYTES_PER_DOMAIN: u64 = 64 << 20;
 
 /// Load-path arenas purged on a content change; reuse-critical arenas are purged too.
-const CONTENT_CHANGE_DOMAINS: [MemoryDomain; 3] = [
+const CONTENT_CHANGE_DOMAINS: [MemoryDomain; 5] = [
     MemoryDomain::FileLoad,
     MemoryDomain::PlaybackLoad,
     MemoryDomain::SoundFontDecode,
+    MemoryDomain::ChiptuneAnalysis,
+    MemoryDomain::ChiptuneSeek,
 ];
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -118,10 +120,16 @@ impl MemoryRuntimeSnapshot {
 #[derive(Debug)]
 pub struct MemoryThreadGuard {
     previous_domain: Option<MemoryDomain>,
+    previous_arena: Option<usize>,
 }
 
 impl Drop for MemoryThreadGuard {
     fn drop(&mut self) {
+        if let Some(arena) = self.previous_arena {
+            if let Err(error) = switch_thread_arena(arena) {
+                super::global().push_error(error);
+            }
+        }
         CURRENT_DOMAIN.with(|current| {
             current.set(
                 self.previous_domain
@@ -129,6 +137,28 @@ impl Drop for MemoryThreadGuard {
                     .unwrap_or(usize::MAX),
             );
         });
+    }
+}
+
+fn switch_thread_arena(arena: usize) -> Result<(), String> {
+    // A tcache may otherwise serve small allocations from the previous arena.
+    flush_thread_cache()?;
+    bind_thread_to_arena(arena)
+}
+
+/// Binds a background job and returns its freed scratch pages without involving the UI.
+pub struct MemoryWorkerGuard {
+    domain: MemoryDomain,
+    _thread: MemoryThreadGuard,
+}
+
+impl Drop for MemoryWorkerGuard {
+    fn drop(&mut self) {
+        let runtime = super::global();
+        if let Err(error) = flush_thread_cache() {
+            runtime.push_error(error);
+        }
+        runtime.purge_domain_now(self.domain);
     }
 }
 
@@ -265,16 +295,32 @@ impl MemoryRuntime {
             previous
         });
 
+        let mut previous_arena = None;
         if let Some(runtime) = self.domains.get(&domain) {
             runtime.bind_count.fetch_add(1, Ordering::Relaxed);
             if let Some(arena) = runtime.arena {
-                if let Err(error) = bind_thread_to_arena(arena) {
-                    self.push_error(error);
+                match current_thread_arena() {
+                    Ok(previous) if previous != arena => match switch_thread_arena(arena) {
+                        Ok(()) => previous_arena = Some(previous),
+                        Err(error) => self.push_error(error),
+                    },
+                    Ok(_) => {}
+                    Err(error) => self.push_error(error),
                 }
             }
         }
 
-        MemoryThreadGuard { previous_domain }
+        MemoryThreadGuard {
+            previous_domain,
+            previous_arena,
+        }
+    }
+
+    pub fn bind_worker_thread(&self, domain: MemoryDomain) -> MemoryWorkerGuard {
+        MemoryWorkerGuard {
+            domain,
+            _thread: self.bind_current_thread(domain),
+        }
     }
 
     pub fn decay_domain(&self, domain: MemoryDomain) {
@@ -337,6 +383,19 @@ impl MemoryRuntime {
         for domain in MemoryDomain::ALL {
             self.purge_domain(domain);
         }
+    }
+
+    /// Diagnostic: (domain label, active bytes, dirty bytes) per arena-backed domain. Each
+    /// call refreshes allocator statistics, so keep it off per-frame paths.
+    pub fn domain_page_bytes(&self) -> Vec<(&'static str, usize, usize)> {
+        MemoryDomain::ALL
+            .iter()
+            .filter_map(|domain| {
+                let arena = self.domains.get(domain)?.arena?;
+                let (active, dirty) = arena_page_bytes(arena).ok()?;
+                Some((domain.label(), active, dirty))
+            })
+            .collect()
     }
 
     /// Remembers each reuse-critical arena's in-use (active) bytes as its working set, so

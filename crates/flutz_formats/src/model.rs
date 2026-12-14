@@ -2,6 +2,7 @@
 pub enum ContentKind {
     Midi,
     Fmid,
+    Chiptune,
     DecodedAudio,
     DecodedAudioWrapper,
 }
@@ -11,6 +12,7 @@ impl ContentKind {
         match self {
             Self::Midi => "midi",
             Self::Fmid => "fmid",
+            Self::Chiptune => "chiptune",
             Self::DecodedAudio => "decoded-audio",
             Self::DecodedAudioWrapper => "decoded-audio-wrapper",
         }
@@ -21,6 +23,7 @@ impl ContentKind {
 pub enum BackendKind {
     Midi,
     Fmid,
+    Nsf,
     Symphonia,
     SymphoniaLibOpus,
     Wrapper,
@@ -31,6 +34,7 @@ impl BackendKind {
         match self {
             Self::Midi => "midi",
             Self::Fmid => "fmid",
+            Self::Nsf => "nsf",
             Self::Symphonia => "symphonia",
             Self::SymphoniaLibOpus => "symphonia-libopus",
             Self::Wrapper => "flutz-wrapper",

@@ -16,6 +16,8 @@ pub(super) const HEADER_HEIGHT: f32 = 52.0;
 pub(super) const SPECTRUM_HEIGHT: f32 = 72.0;
 pub(super) const TRANSPORT_HEIGHT: f32 = 80.0;
 pub(super) const EDIT_PANEL_HEIGHT: f32 = 224.0;
+/// The chiptune master section has one more row (Pan) than the MIDI one.
+pub(super) const CHIPTUNE_EDIT_PANEL_HEIGHT: f32 = EDIT_PANEL_HEIGHT + 25.0;
 pub(super) const EDIT_PANEL_COLLAPSED_HEIGHT: f32 = 52.0;
 pub(super) const DECODED_LOOP_PANEL_HEIGHT: f32 = 92.0;
 pub(super) const DECODED_EDITOR_PANEL_HEIGHT: f32 = 544.0;
@@ -38,6 +40,9 @@ pub(super) const RELEASE_PANEL_STROKE: egui::Color32 = DRACULA_PANEL_STROKE;
 pub(super) struct ReleaseViewportSync {
     initialized: bool,
     last_edit_mode: bool,
+    /// Every viewport command forces an immediate repaint in egui, so the minimum size is only
+    /// re-sent when it changes; re-sending it each frame would bypass the repaint policy.
+    last_min_size: Option<egui::Vec2>,
 }
 
 pub(super) fn sync_release_viewport(context: &egui::Context, app: &mut FlutzDesktopApp) {
@@ -48,6 +53,7 @@ pub(super) fn sync_release_viewport(context: &egui::Context, app: &mut FlutzDesk
         .unwrap_or(ReleaseViewportSync {
             initialized: false,
             last_edit_mode: edit_mode,
+            last_min_size: None,
         });
     let min_width = if edit_mode {
         EDITOR_MIN_WIDTH
@@ -59,9 +65,11 @@ pub(super) fn sync_release_viewport(context: &egui::Context, app: &mut FlutzDesk
     } else {
         PLAYER_MIN_HEIGHT
     };
-    context.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
-        min_width, min_height,
-    )));
+    let min_size = egui::vec2(min_width, min_height);
+    if sync_state.last_min_size != Some(min_size) {
+        context.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min_size));
+        sync_state.last_min_size = Some(min_size);
+    }
 
     let current_size = context.screen_rect().size();
     let entered_player_mode = sync_state.initialized && sync_state.last_edit_mode && !edit_mode;
@@ -107,6 +115,8 @@ pub(super) fn editor_panel_height(app: &FlutzDesktopApp) -> f32 {
         EDIT_PANEL_COLLAPSED_HEIGHT
     } else if app.active_mastering_capability() == MasteringCapability::DecodedAudioPeq {
         DECODED_EDITOR_PANEL_HEIGHT
+    } else if app.chiptune_loaded() {
+        CHIPTUNE_EDIT_PANEL_HEIGHT
     } else {
         EDIT_PANEL_HEIGHT
     }
@@ -157,9 +167,33 @@ pub(super) fn editor_target_height(context: &egui::Context, app: &mut FlutzDeskt
     }
 
     let fx_expanded = app.mixer_fx_expanded();
+    let mixer_rows_height = if let Some(mode) = app
+        .chiptune_loaded()
+        .then(|| app.chiptune_render_mode())
+        .flatten()
+    {
+        if !app.chiptune_mixer_open() {
+            MIXER_COLLAPSED_ROW_HEIGHT
+        } else if chiptune_fx_expanded(app, mode) {
+            MIXER_FX_EXPANDED_ROW_HEIGHT
+        } else {
+            MIXER_EXPANDED_ROW_HEIGHT
+        }
+    } else {
+        midi_mixer_rows_height(app, fx_expanded)
+    };
+
+    let target_height = (editor_top_stack_height(app) + MIXER_HEADER_HEIGHT + mixer_rows_height)
+        .max(editor_min_height(app));
+    context
+        .input(|input| input.viewport().monitor_size)
+        .map(|monitor_size| target_height.min((monitor_size.y - 64.0).max(editor_min_height(app))))
+        .unwrap_or(target_height)
+}
+
+fn midi_mixer_rows_height(app: &mut FlutzDesktopApp, fx_expanded: bool) -> f32 {
     let row_count = app.soundfont_rows().len().max(1) as f32;
-    let mixer_rows_height = app
-        .soundfont_rows()
+    app.soundfont_rows()
         .iter()
         .map(|font| {
             if font.collapsed {
@@ -171,14 +205,7 @@ pub(super) fn editor_target_height(context: &egui::Context, app: &mut FlutzDeskt
             }
         })
         .sum::<f32>()
-        .max(MIXER_COLLAPSED_ROW_HEIGHT * row_count);
-
-    let target_height = (editor_top_stack_height(app) + MIXER_HEADER_HEIGHT + mixer_rows_height)
-        .max(editor_min_height(app));
-    context
-        .input(|input| input.viewport().monitor_size)
-        .map(|monitor_size| target_height.min((monitor_size.y - 64.0).max(editor_min_height(app))))
-        .unwrap_or(target_height)
+        .max(MIXER_COLLAPSED_ROW_HEIGHT * row_count)
 }
 
 pub(super) fn draw_fixed_height(

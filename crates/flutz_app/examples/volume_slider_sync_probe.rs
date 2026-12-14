@@ -21,7 +21,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn function_body<'a>(source: &'a str, signature: &str) -> Result<&'a str, Box<dyn std::error::Error>> {
+fn function_body<'a>(
+    source: &'a str,
+    signature: &str,
+) -> Result<&'a str, Box<dyn std::error::Error>> {
     let signature_start = source
         .find(signature)
         .ok_or_else(|| format!("missing function signature: {signature}"))?;

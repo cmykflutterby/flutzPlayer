@@ -270,6 +270,9 @@ impl PlaybackController {
         if let Ok(mut snapshot_history) = self.latest_snapshot.lock() {
             snapshot_history.clear();
         }
+        if let Some(Ok(mut chiptune)) = self.chiptune.as_ref().map(|state| state.lock()) {
+            chiptune.clear_channel_history();
+        }
         self.rendered_frame_clock.store(0, Ordering::Relaxed);
         self.reset_flux_guard();
         if resume_audio {

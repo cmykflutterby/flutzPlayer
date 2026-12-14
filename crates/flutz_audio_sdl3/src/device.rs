@@ -29,6 +29,24 @@ impl Default for AudioDeviceConfig {
     }
 }
 
+/// One output format a playback device reports (its native or shared-mode mix format).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct AudioDeviceFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+/// Picks the format an output session runs at for its whole lifetime: the most channels first,
+/// then the highest rate among those, so a high-rate mono format never wins over a lower-rate
+/// stereo or surround one. Formats with no rate or no channels are ignored.
+pub fn select_session_format(candidates: &[AudioDeviceFormat]) -> Option<AudioDeviceFormat> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|format| format.sample_rate > 0 && format.channels > 0)
+        .max_by_key(|format| (format.channels, format.sample_rate))
+}
+
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub enum AudioDeviceState {
     #[default]

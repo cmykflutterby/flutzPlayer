@@ -1,4 +1,6 @@
-use flutz_formats::{BackendKind, ContentKind, FormatDescriptor, MasteringCapability};
+use flutz_formats::{
+    BackendKind, ContentKind, FormatDescriptor, FormatRegistry, MasteringCapability,
+};
 
 pub const FORMAT: FormatDescriptor = FormatDescriptor {
     id: "mp3",
@@ -11,3 +13,9 @@ pub const FORMAT: FormatDescriptor = FormatDescriptor {
     supports_metadata: true,
     supports_looping: true,
 };
+
+pub const FORMATS: &[FormatDescriptor] = &[FORMAT];
+
+pub fn register_mp3_formats(registry: &mut FormatRegistry) {
+    registry.register_many(FORMATS);
+}

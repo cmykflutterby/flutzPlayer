@@ -8,8 +8,8 @@ use super::*;
 pub const MEMORY_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(5);
 pub const MEMORY_MAINTENANCE_THREAD_NAME: &str = "flutz-memory-maint";
 
-/// Decays non-reuse-critical arenas on a fixed interval, independent of the UI frame rate.
-/// Reuse-critical (audio) arenas are left alone while audio is in use; once audio has been
+/// Advances arena decay on a fixed interval, independent of the UI frame rate. Audio arenas
+/// keep their longer configured decay time for reuse; once audio has been
 /// idle for `IDLE_DEEP_RELEASE_AFTER` every arena is purged once (see `idle`).
 /// Dropping the handle stops and joins the thread.
 #[derive(Debug)]
@@ -27,7 +27,7 @@ impl MemoryMaintenanceHandle {
             .spawn(move || {
                 let _domain = runtime.bind_current_thread(MemoryDomain::App);
                 while let Err(RecvTimeoutError::Timeout) = stop_signal.recv_timeout(interval) {
-                    runtime.decay_all_idle_domains();
+                    runtime.decay_idle_reuse_preserving(false);
                     super::idle::service_idle_release_with(
                         &runtime,
                         super::idle::IDLE_DEEP_RELEASE_AFTER,

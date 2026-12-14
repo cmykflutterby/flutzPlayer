@@ -16,21 +16,11 @@ pub struct MixerStripInputView<'a> {
     pub block: AudioBlockView<'a>,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
 pub struct MixerSettings {
     pub master: MasterControls,
     pub smart_mix: SmartMixSettings,
     pub auto_normalization: AutoNormalization,
-}
-
-impl Default for MixerSettings {
-    fn default() -> Self {
-        Self {
-            master: MasterControls::default(),
-            smart_mix: SmartMixSettings::default(),
-            auto_normalization: AutoNormalization::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

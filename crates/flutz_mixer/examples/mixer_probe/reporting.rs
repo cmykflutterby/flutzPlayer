@@ -1,12 +1,21 @@
 pub(super) fn print_report(label: &str, report: &flutz_mixer::MixReport) {
     println!("{label}_output_frames: {}", report.output.frame_count());
     for strip in &report.strips {
+        let flutz_mixer::MixerStripIdentity::Midi {
+            midi_channel,
+            midi_program,
+            is_percussion,
+            ..
+        } = &strip.identity
+        else {
+            panic!("print_report covers MIDI strips only");
+        };
         println!(
             "{label}_strip {} channel={} program={} percussion={} peak={:.6} rms={:.6} gain={:.6} smart_mix={:.6} lookahead={:.6} normalization={:.6} audible={} solo_active={}",
-            strip.identity.strip_id.0,
-            strip.identity.midi_channel,
-            strip.identity.midi_program,
-            strip.identity.is_percussion,
+            strip.identity.strip_id().0,
+            midi_channel,
+            midi_program,
+            is_percussion,
             strip.input_meter.peak,
             strip.input_meter.rms,
             strip.applied_gain,

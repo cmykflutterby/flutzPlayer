@@ -1,4 +1,6 @@
-use flutz_formats::{BackendKind, ContentKind, FormatDescriptor, MasteringCapability};
+use flutz_formats::{
+    BackendKind, ContentKind, FormatDescriptor, FormatRegistry, MasteringCapability,
+};
 
 pub const OGG_VORBIS_FORMAT: FormatDescriptor = FormatDescriptor {
     id: "ogg-vorbis",
@@ -23,3 +25,9 @@ pub const OPUS_FORMAT: FormatDescriptor = FormatDescriptor {
     supports_metadata: true,
     supports_looping: true,
 };
+
+pub const OGG_FORMATS: &[FormatDescriptor] = &[OGG_VORBIS_FORMAT, OPUS_FORMAT];
+
+pub fn register_ogg_formats(registry: &mut FormatRegistry) {
+    registry.register_many(OGG_FORMATS);
+}

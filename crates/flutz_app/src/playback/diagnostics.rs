@@ -97,6 +97,10 @@ impl PlaybackController {
     }
 
     pub fn audible_transport_seconds(&self) -> f64 {
+        if let Some((_, _, seconds, duration)) = self.chiptune_transport_values() {
+            return (seconds - self.estimated_output_latency_seconds())
+                .clamp(0.0, duration.max(0.0));
+        }
         if let Some(decoded) = &self.decoded_audio {
             return decoded
                 .lock()
@@ -138,14 +142,16 @@ impl PlaybackController {
     }
 
     pub fn debug_metrics(&self) -> PlaybackDebugMetrics {
-        let decoded_transport = self.decoded_audio.as_ref().and_then(|decoded| {
-            decoded.lock().ok().map(|decoded| {
-                (
-                    decoded.state_label().to_owned(),
-                    decoded.position_seconds(),
-                    decoded.position_frame,
-                    decoded.metadata.duration_seconds,
-                )
+        let decoded_transport = self.chiptune_debug_transport().or_else(|| {
+            self.decoded_audio.as_ref().and_then(|decoded| {
+                decoded.lock().ok().map(|decoded| {
+                    (
+                        decoded.state_label().to_owned(),
+                        decoded.position_seconds(),
+                        decoded.position_frame,
+                        decoded.metadata.duration_seconds,
+                    )
+                })
             })
         });
         let (engine_state, transport_seconds, transport_tick, memory_debug) = self

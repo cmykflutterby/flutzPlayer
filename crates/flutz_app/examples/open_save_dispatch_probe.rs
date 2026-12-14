@@ -1,8 +1,8 @@
 use std::{env, fs, path::PathBuf};
 
 use flutz_formats::{
-    builtin_registry, read_flutz_wrapper, write_flutz_wrapper, ContentKind, FlutzAudioWrapper,
-    MasteringCapability, SourceAudioBlock, TrackMetadata,
+    read_flutz_wrapper, write_flutz_wrapper, ContentKind, FlutzAudioWrapper, MasteringCapability,
+    SourceAudioBlock, TrackMetadata,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("encoded-audio/mp3-44100-stereo.mp3"));
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
     for descriptor in registry.descriptors() {
         for extension in descriptor.extensions {
             println!(
@@ -91,6 +91,7 @@ fn saver_name(content_kind: ContentKind, wrapped_extension: Option<&str>) -> Str
         ContentKind::DecodedAudio | ContentKind::DecodedAudioWrapper => wrapped_extension
             .map(|extension| format!("save_decoded_wrapper_to_path:{extension}"))
             .unwrap_or_else(|| "save_decoded_wrapper_to_path".to_owned()),
+        ContentKind::Chiptune => "unsupported".to_owned(),
     }
 }
 

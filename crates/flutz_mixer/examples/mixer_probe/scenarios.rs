@@ -1,4 +1,6 @@
-use super::fixtures::{block_strip, block_strip_with_auto, fixture_strip, probe_identity};
+use super::fixtures::{
+    block_strip, block_strip_with_auto, fixture_strip, midi_identity, probe_identity,
+};
 use super::reporting::print_report;
 use super::*;
 
@@ -6,20 +8,14 @@ pub(super) fn run_baseline() {
     let mut engine = MixerEngine::new(MixerSettings::default());
     let strips = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.82,
             -0.25,
             MixerStripControls::default(),
             512,
         ),
         fixture_strip(
-            2,
-            "realistic_gm",
-            1,
-            48,
+            midi_identity(2, "realistic_gm", 1, 48),
             0.62,
             0.35,
             MixerStripControls::default(),
@@ -35,20 +31,14 @@ pub(super) fn run_stateful() {
     let mut engine = MixerEngine::new(MixerSettings::default());
     let first_block = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.82,
             -0.25,
             MixerStripControls::default(),
             512,
         ),
         fixture_strip(
-            2,
-            "realistic_gm",
-            1,
-            48,
+            midi_identity(2, "realistic_gm", 1, 48),
             0.62,
             0.35,
             MixerStripControls::default(),
@@ -57,20 +47,14 @@ pub(super) fn run_stateful() {
     ];
     let second_block = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.42,
             -0.25,
             MixerStripControls::default(),
             512,
         ),
         fixture_strip(
-            2,
-            "realistic_gm",
-            1,
-            48,
+            midi_identity(2, "realistic_gm", 1, 48),
             0.98,
             0.35,
             MixerStripControls::default(),
@@ -93,20 +77,14 @@ pub(super) fn run_solo() {
     let mut engine = MixerEngine::new(MixerSettings::default());
     let strips = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.82,
             -0.25,
             MixerStripControls::default(),
             512,
         ),
         fixture_strip(
-            2,
-            "realistic_gm",
-            9,
-            0,
+            midi_identity(2, "realistic_gm", 9, 0),
             0.62,
             0.35,
             MixerStripControls {
@@ -136,10 +114,7 @@ pub(super) fn run_effects() {
     let mut engine = MixerEngine::new(settings);
     let strips = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.58,
             -0.15,
             MixerStripControls {
@@ -150,10 +125,7 @@ pub(super) fn run_effects() {
             1_024,
         ),
         fixture_strip(
-            2,
-            "realistic_gm",
-            4,
-            81,
+            midi_identity(2, "realistic_gm", 4, 81),
             0.44,
             0.22,
             MixerStripControls {
@@ -174,20 +146,14 @@ pub(super) fn run_invalid() {
     let mut engine = MixerEngine::new(MixerSettings::default());
     let strips = vec![
         fixture_strip(
-            1,
-            "retro_gm",
-            0,
-            0,
+            midi_identity(1, "retro_gm", 0, 0),
             0.5,
             0.0,
             MixerStripControls::default(),
             512,
         ),
         fixture_strip(
-            2,
-            "retro_gm",
-            1,
-            40,
+            midi_identity(2, "retro_gm", 1, 40),
             0.5,
             0.0,
             MixerStripControls::default(),
@@ -409,12 +375,12 @@ pub(super) fn run_automatic_probe() {
     let real = report
         .strips
         .iter()
-        .find(|strip| strip.identity.strip_id == StripId(1))
+        .find(|strip| strip.identity.strip_id() == StripId(1))
         .expect("real stem report should exist");
     let residual = report
         .strips
         .iter()
-        .find(|strip| strip.identity.strip_id == StripId(2))
+        .find(|strip| strip.identity.strip_id() == StripId(2))
         .expect("residual report should exist");
     let passed = (real.normalization_gain - 2.0).abs() < f32::EPSILON
         && (real.smart_mix_gain - 1.0).abs() < f32::EPSILON
@@ -525,10 +491,10 @@ pub(super) fn run_silent_solo_probe() {
         .expect("silent solo fixture should mix");
     let passed = report.output_meter.peak == 0.0
         && report.strips.iter().any(|strip| {
-            strip.identity.strip_id == StripId(1) && !strip.audible && strip.solo_active
+            strip.identity.strip_id() == StripId(1) && !strip.audible && strip.solo_active
         })
         && report.strips.iter().any(|strip| {
-            strip.identity.strip_id == StripId(2) && !strip.audible && strip.solo_active
+            strip.identity.strip_id() == StripId(2) && !strip.audible && strip.solo_active
         });
     println!("mode=silent-solo pass={passed}");
     println!("silent_solo_output_peak={:.9}", report.output_meter.peak);
@@ -594,13 +560,13 @@ pub(super) fn run_smart_mix_balance_probe() {
     let loud_equal = equal_report
         .strips
         .iter()
-        .find(|strip| strip.identity.strip_id == StripId(1))
+        .find(|strip| strip.identity.strip_id() == StripId(1))
         .expect("equal loud strip report should exist")
         .smart_mix_gain;
     let quiet_equal = equal_report
         .strips
         .iter()
-        .find(|strip| strip.identity.strip_id == StripId(2))
+        .find(|strip| strip.identity.strip_id() == StripId(2))
         .expect("equal quiet strip report should exist")
         .smart_mix_gain;
 
@@ -637,7 +603,7 @@ pub(super) fn run_smart_mix_balance_probe() {
     let loud_weighted = weighted_report
         .strips
         .iter()
-        .find(|strip| strip.identity.strip_id == StripId(1))
+        .find(|strip| strip.identity.strip_id() == StripId(1))
         .expect("weighted loud strip report should exist")
         .smart_mix_gain;
     let pass_equal_balancing = loud_equal < quiet_equal;
@@ -761,8 +727,10 @@ pub(super) fn run_sparse_silence_probe() {
         left: 1.0,
         right: 1.0,
     };
-    let mut tail_controls = MixerStripControls::default();
-    tail_controls.reverb = 100.0;
+    let tail_controls = MixerStripControls {
+        reverb: 100.0,
+        ..MixerStripControls::default()
+    };
     let tail_identity = probe_identity(10, 0, 10);
     let mut tail_engine = MixerEngine::new(MixerSettings::default());
     let warmup_inputs = [MixerStripInputView {
@@ -800,8 +768,10 @@ pub(super) fn run_sparse_silence_probe() {
         };
         frame_count
     ];
-    let mut solo_controls = MixerStripControls::default();
-    solo_controls.solo = true;
+    let solo_controls = MixerStripControls {
+        solo: true,
+        ..MixerStripControls::default()
+    };
     let solo_inputs = [
         MixerStripInputView {
             identity: probe_identity(20, 0, 20),

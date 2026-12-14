@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -11,7 +10,9 @@ use std::{
     time::Instant,
 };
 
+use crate::app_format_registry;
 use eframe::egui;
+use flutz_autoloop::CancellationToken;
 use flutz_core::{default_preset_set, FlutzError, Preset, PresetSet, Result, StripId};
 use flutz_fmid::{
     read_fmid, write_fmid, FmidFile, LoopMode as FmidLoopMode, LoopRecord as FmidLoopRecord,
@@ -21,10 +22,11 @@ use flutz_fmid::{
     SoundFontRowMuteRecord, SoundFontSlot,
 };
 use flutz_formats::{
-    builtin_registry, read_flutz_wrapper, read_track_metadata_with_symphonia, write_flutz_wrapper,
-    ContentKind, DecodedAudioStreamSource, FlutzAudioWrapper, FormatDescriptor,
-    LoopMode as MediaLoopMode, LoopUnit, MasteringCapability, MediaLoop, MetadataField,
-    NativeMetadata, SourceAudioBlock, TrackMetadata,
+    read_flutz_wrapper_with_report, read_track_metadata_with_symphonia,
+    write_flutz_wrapper_with_report, ContentKind, DecodedAudioStreamSession,
+    DecodedAudioStreamSource, FlutzAudioWrapper, FormatDescriptor, LoopMode as MediaLoopMode,
+    LoopPairList, LoopPairRecord, LoopUnit, MasteringCapability, MediaLoop, MetadataField,
+    NativeMetadata, SourceAudioBlock, TrackMetadata, WrapperWarning,
 };
 use flutz_media_controls::{
     create_media_controls_backend, should_publish_snapshot, MediaControlCommand,
@@ -47,8 +49,10 @@ use serde::{Deserialize, Serialize};
 use crate::allocation_trace::{AllocationScope, AllocationScopeGuard};
 use crate::perf_trace::{LatencyTrace, PerfTrace, PerfTraceRecord};
 use crate::playback::{
-    AudioBackend, AudioPlaybackStatus, MidiTransportMetadata, MixerControlState,
-    PlaybackController, PlaybackDebugMetrics, RealtimeMixerSnapshot,
+    AudioBackend, AudioPlaybackStatus, ChiptuneChannelDisplay, ChiptuneLoopDefaults,
+    ChiptuneLoopStyle, ChiptuneOpenDefaults, ChiptuneTransportMetadata, MidiTransportMetadata,
+    MixerControlState, PlaybackController, PlaybackDebugMetrics, RealtimeMixerSnapshot,
+    CHIPTUNE_SILENCE_TIMEOUT_MAX_MS,
 };
 use crate::playlist::{
     persistence as playlist_persistence, PlaylistOrderMode, PlaylistRepeatMode, PlaylistState,
@@ -56,10 +60,13 @@ use crate::playlist::{
 use crate::repaint_policy::{repaint_interval, RepaintInputs, UiWaker};
 use crate::routing::compute_strip_routing;
 
+mod chiptune;
+use chiptune::ChiptuneFnsSettingEdits;
 mod content_loading;
 mod decoded_peq;
 mod diagnostics;
 mod lifecycle;
+mod loop_detection;
 mod media_controls;
 mod metadata;
 mod mixer_state;
@@ -72,6 +79,8 @@ pub use decoded_peq::{
     runtime_decoded_peq_default_for_load, saved_decoded_peq_default_from_current,
 };
 use lifecycle::load_app_icon;
+pub use loop_detection::LoopDetectionStatus;
+use loop_detection::{wrapper_warning_status, PendingLoopDetection};
 pub use metadata::{
     decoded_project_title, merge_imported_track_metadata, merge_metadata_field_lists,
     track_metadata_from_imported_fields, MetadataEditState,
@@ -89,7 +98,9 @@ pub use mixer_state::{
 };
 use playlist_flow::{PendingPlaylistPreload, ReadyPlaylistPreload};
 pub use preferences::PeqConfigSource;
-use preferences::{PeqEditState, PreferencesWarning, WindowViewPrefs};
+use preferences::{
+    ChiptunePreferences, PeqEditState, PlaylistPreferences, PreferencesWarning, WindowViewPrefs,
+};
 pub use transport::LoopMode;
 
 const PLAYLIST_PRELOAD_LEAD_TIME_SECONDS: f64 = 3.0;
@@ -192,6 +203,8 @@ pub struct FlutzDesktopApp {
     run_state: AppRunState,
     release_edit_mode: bool,
     release_editor_panels_collapsed: bool,
+    /// FAM/NES + chiptune master row; starts collapsed each session until the user opens it.
+    chiptune_editor_panels_open: bool,
     speaker_volume_popup_open: bool,
     final_output_volume_percent: f32,
     release_loop_popup_open: bool,
@@ -199,6 +212,8 @@ pub struct FlutzDesktopApp {
     project_title: String,
     current_path: Option<String>,
     dirty: bool,
+    /// Shown height (0..=1, dB scale) of each chiptune strip meter, after ballistics.
+    chiptune_meter_levels: Vec<(flutz_chiptune::ChannelId, f32)>,
     transport_position: f32,
     loop_enabled: bool,
     loop_mode: LoopMode,
@@ -208,6 +223,7 @@ pub struct FlutzDesktopApp {
     master: MasterControls,
     smart_mix: SmartMixControls,
     mixer_fx_expanded: bool,
+    chiptune_mixer_open: bool,
     soundfonts: Vec<SoundFontUiRow>,
     catalog_soundfonts: Vec<SoundFontCatalogEntry>,
     preset_set: &'static PresetSet,
@@ -239,6 +255,11 @@ pub struct FlutzDesktopApp {
     preferences_save_blocked: Option<PreferencesWarning>,
     playlist: Option<PlaylistState>,
     window_view_prefs: WindowViewPrefs,
+    /// `[playlist]` and `[chiptune]` ini keys as loaded, rewritten unchanged by runtime saves.
+    playlist_preferences: PlaylistPreferences,
+    chiptune_preferences: ChiptunePreferences,
+    /// Repeat mode new playlists start with (`[playlist] repeat_mode`).
+    default_playlist_repeat_mode: PlaylistRepeatMode,
     playlist_window_open: bool,
     playlist_file_picker_pending: bool,
     playlist_selected_indices: BTreeSet<usize>,
@@ -246,10 +267,27 @@ pub struct FlutzDesktopApp {
     metadata_popup_open: bool,
     metadata_edit_dirty: bool,
     metadata_edit_state: MetadataEditState,
+    /// Per-subsong metadata records of the loaded chiptune; the current subsong's record is
+    /// `metadata_edit_state` and is written back here when the subsong changes.
+    chiptune_subsong_metadata: Vec<MetadataEditState>,
+    chiptune_metadata_subsong: u8,
+    chiptune_subsong_setting_edits: BTreeMap<u8, ChiptuneFnsSettingEdits>,
+    /// Engine analysis revision already reflected in `dirty`.
+    chiptune_analysis_revision: u64,
+    chiptune_project_file: Option<flutz_format_nsf::FnsFile>,
     peq_edit_state: PeqEditState,
     pending_decoded_audio_load: Option<PendingDecodedAudioLoad>,
+    pending_loop_detection: Option<PendingLoopDetection>,
+    loop_detection_status: LoopDetectionStatus,
+    content_generation: u64,
+    loop_job_generation: u64,
+    loop_endpoint_edit_generation: u64,
+    ui_waker: Option<UiWaker>,
     pending_playlist_preload: Option<PendingPlaylistPreload>,
     ready_playlist_preload: Option<ReadyPlaylistPreload>,
+    /// Next playlist entry (index, path) a gapless stage was attempted for, so a failed stage
+    /// is not retried every frame.
+    playlist_stage_attempt: Option<(usize, PathBuf)>,
     last_playback_active: bool,
 }
 
@@ -712,14 +750,14 @@ impl FlutzDesktopApp {
             });
 
         if changed {
-            self.project_title = self.metadata_edit_state.project_name.clone();
+            self.refresh_project_title_from_metadata();
             self.metadata_edit_dirty = true;
             self.mark_dirty();
         }
 
         ui.horizontal(|ui| {
             if ui.button("Apply").clicked() {
-                self.project_title = self.metadata_edit_state.project_name.clone();
+                self.refresh_project_title_from_metadata();
                 self.metadata_edit_dirty = true;
                 self.mark_dirty();
             }
@@ -727,6 +765,19 @@ impl FlutzDesktopApp {
                 self.set_metadata_window_open(false);
             }
         });
+    }
+
+    /// Metadata currently shown in the editor (the current subsong's record for chiptunes).
+    pub fn metadata_edit_state(&self) -> &MetadataEditState {
+        &self.metadata_edit_state
+    }
+
+    /// Replaces the editor's metadata, as if edited in the window and applied.
+    pub fn apply_metadata_edit(&mut self, state: MetadataEditState) {
+        self.metadata_edit_state = state;
+        self.refresh_project_title_from_metadata();
+        self.metadata_edit_dirty = true;
+        self.mark_dirty();
     }
 
     pub fn toggle_metadata_popup(&mut self) {

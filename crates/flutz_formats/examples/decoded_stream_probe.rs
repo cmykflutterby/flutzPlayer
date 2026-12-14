@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, time::Instant};
 
-use flutz_formats::{builtin_registry, DecodedAudioStreamSession};
+use flutz_formats::{DecodedAudioStreamSession, FormatRegistry};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = env::args()
@@ -11,7 +11,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
-    let registry = builtin_registry();
+    let mut registry = FormatRegistry::new();
+    flutz_format_mp3::register_mp3_formats(&mut registry);
+    flutz_format_flac::register_flac_formats(&mut registry);
+    flutz_format_ogg::register_ogg_formats(&mut registry);
+    flutz_format_pcm::register_pcm_formats(&mut registry);
+    flutz_format_aac::register_aac_formats(&mut registry);
     let descriptor = registry
         .find_by_extension(extension)
         .ok_or("stream probe input extension is not registered")?;

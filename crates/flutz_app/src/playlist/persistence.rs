@@ -83,8 +83,8 @@ pub fn load_playlist(path: &Path) -> Result<PlaylistState> {
 
     let repeat_mode = match parsed.repeat_mode.as_deref() {
         Some("track") => PlaylistRepeatMode::Track,
-        Some("playlist") => PlaylistRepeatMode::Playlist,
-        _ => PlaylistRepeatMode::Off,
+        Some("off") => PlaylistRepeatMode::Off,
+        _ => PlaylistRepeatMode::Playlist,
     };
     let order_mode = match parsed.order_mode.as_deref() {
         Some("shuffle") => PlaylistOrderMode::Shuffle,
@@ -97,7 +97,7 @@ pub fn load_playlist(path: &Path) -> Result<PlaylistState> {
         current_index: None,
         file_path: Some(path.to_path_buf()),
         dirty: false,
-        loop_enabled: parsed.loop_enabled,
+        loop_enabled: parsed.loop_enabled || parsed.repeat_mode.is_none(),
         repeat_mode,
         order_mode,
         shuffle_seed: parsed.shuffle_seed.unwrap_or(0xC0FFEE_u64),
@@ -165,8 +165,8 @@ pub fn parse_playlist_json_str(json: &str, source: &Path) -> Result<PlaylistStat
 
     let repeat_mode = match parsed.repeat_mode.as_deref() {
         Some("track") => PlaylistRepeatMode::Track,
-        Some("playlist") => PlaylistRepeatMode::Playlist,
-        _ => PlaylistRepeatMode::Off,
+        Some("off") => PlaylistRepeatMode::Off,
+        _ => PlaylistRepeatMode::Playlist,
     };
     let order_mode = match parsed.order_mode.as_deref() {
         Some("shuffle") => PlaylistOrderMode::Shuffle,
@@ -179,7 +179,7 @@ pub fn parse_playlist_json_str(json: &str, source: &Path) -> Result<PlaylistStat
         current_index: None,
         file_path: Some(source.to_path_buf()),
         dirty: false,
-        loop_enabled: parsed.loop_enabled,
+        loop_enabled: parsed.loop_enabled || parsed.repeat_mode.is_none(),
         repeat_mode,
         order_mode,
         shuffle_seed: parsed.shuffle_seed.unwrap_or(0xC0FFEE_u64),

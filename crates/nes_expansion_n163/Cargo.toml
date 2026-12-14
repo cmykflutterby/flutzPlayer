@@ -1,0 +1,11 @@
+[package]
+name = "nes_expansion_n163"
+edition.workspace = true
+publish = false
+description = "Namco 163 expansion sound hardware model."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

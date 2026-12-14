@@ -1,0 +1,8 @@
+[package]
+name = "nes_render_common"
+edition.workspace = true
+publish = false
+description = "Shared signal-processing primitives for NES renderers."
+
+[lints]
+workspace = true

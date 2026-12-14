@@ -87,6 +87,7 @@ impl PlaybackController {
         soundfont_ids: &[String],
         channel_roles: &[MidiStripDescriptor],
     ) -> Result<Vec<LoadedSoundFont>> {
+        let _memory = memory_runtime::bind_current_thread(MemoryDomain::SoundFontDecode);
         let load_started = Instant::now();
         let load_invocation = self.last_soundfont_load.load_invocations.saturating_add(1);
         let wanted = soundfont_ids.iter().cloned().collect::<BTreeSet<_>>();

@@ -79,8 +79,8 @@ impl WindowsMediaControlsBackend {
                             duration_seconds.filter(|duration| *duration > 0.0)
                         {
                             position_commands.push(MediaControlCommand::SeekToFraction(
-                                (seconds_from_timespan(position) / duration_seconds)
-                                    .clamp(0.0, 1.0) as f32,
+                                (seconds_from_timespan(position) / duration_seconds).clamp(0.0, 1.0)
+                                    as f32,
                             ));
                         }
                     }

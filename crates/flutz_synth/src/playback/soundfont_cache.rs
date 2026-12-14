@@ -198,13 +198,31 @@ pub struct LoadedSoundFont {
     pub sound_font: Arc<SoundFont>,
 }
 
-#[derive(Debug, Default)]
+/// Host allocator scope entered and dropped on each parallel parse worker.
+pub type SoundFontWorkerMemoryBinder = Arc<dyn Fn() -> Box<dyn Send> + Send + Sync>;
+
+#[derive(Default)]
 pub struct SoundFontRuntimeCache {
     entries: BTreeMap<String, Arc<SoundFont>>,
     metadata_entries: BTreeMap<String, Arc<SoundFontMetadata>>,
     subset_entries: BTreeMap<String, SoundFontSubsetCacheEntry>,
     sample_range_entries: BTreeMap<String, Arc<Vec<i16>>>,
     debug: SoundFontRuntimeCacheDebug,
+    worker_memory: Option<SoundFontWorkerMemoryBinder>,
+}
+
+impl std::fmt::Debug for SoundFontRuntimeCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SoundFontRuntimeCache")
+            .field("entries", &self.entries)
+            .field("metadata_entries", &self.metadata_entries)
+            .field("subset_entries", &self.subset_entries)
+            .field("sample_range_entries", &self.sample_range_entries)
+            .field("debug", &self.debug)
+            .field("worker_memory", &self.worker_memory.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +233,11 @@ struct SoundFontSubsetCacheEntry {
 }
 
 impl SoundFontRuntimeCache {
+    /// With no binder, parallel workers use the process allocator normally.
+    pub fn set_worker_memory_binder(&mut self, binder: Option<SoundFontWorkerMemoryBinder>) {
+        self.worker_memory = binder;
+    }
+
     pub fn load_soundfont(&mut self, soundfont: SoundFontBytes) -> Result<Arc<SoundFont>> {
         let key = soundfont.cache_key();
         if let Some(cached) = self.entries.get(&key) {
@@ -272,7 +295,7 @@ impl SoundFontRuntimeCache {
             }
         }
 
-        for parsed in parse_soundfonts_parallel(parse_tasks)? {
+        for parsed in parse_soundfonts_parallel(parse_tasks, self.worker_memory.clone())? {
             self.entries
                 .insert(parsed.key, Arc::clone(&parsed.sound_font));
             loaded[parsed.index] = Some(LoadedSoundFont {
@@ -360,7 +383,7 @@ impl SoundFontRuntimeCache {
             ));
         }
 
-        for parsed in parse_subset_soundfonts_parallel(build_tasks)? {
+        for parsed in parse_subset_soundfonts_parallel(build_tasks, self.worker_memory.clone())? {
             self.subset_entries.insert(
                 parsed.key.clone(),
                 SoundFontSubsetCacheEntry {
@@ -719,6 +742,7 @@ pub(super) struct ParsedSubsetSoundFont {
 
 pub(super) fn parse_soundfonts_parallel(
     tasks: Vec<(usize, String, SoundFontBytes)>,
+    memory: Option<SoundFontWorkerMemoryBinder>,
 ) -> Result<Vec<ParsedSoundFont>> {
     if tasks.is_empty() {
         return Ok(Vec::new());
@@ -738,7 +762,9 @@ pub(super) fn parse_soundfonts_parallel(
 
     let mut workers = Vec::with_capacity(worker_count);
     for task_group in task_groups {
+        let memory = memory.clone();
         workers.push(thread::spawn(move || {
+            let _memory = memory.as_ref().map(|bind| bind());
             let mut parsed = Vec::with_capacity(task_group.len());
             for (index, key, soundfont) in task_group {
                 let internal_id = soundfont.internal_id.clone();
@@ -781,6 +807,7 @@ pub(super) fn parse_subset_soundfonts_parallel(
         SoundFontSubsetBytes,
         Option<Vec<i16>>,
     )>,
+    memory: Option<SoundFontWorkerMemoryBinder>,
 ) -> Result<Vec<ParsedSubsetSoundFont>> {
     if tasks.is_empty() {
         return Ok(Vec::new());
@@ -807,7 +834,9 @@ pub(super) fn parse_subset_soundfonts_parallel(
 
     let mut workers = Vec::with_capacity(worker_count);
     for group in task_groups {
+        let memory = memory.clone();
         workers.push(thread::spawn(move || {
+            let _memory = memory.as_ref().map(|bind| bind());
             let mut parsed = Vec::new();
             for (index, key, source_key, sample_ids, request, compact_wave_data) in group {
                 let internal_id = request.internal_id.clone();

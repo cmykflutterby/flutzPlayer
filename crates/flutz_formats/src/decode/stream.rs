@@ -10,8 +10,14 @@ pub struct DecodedAudioStreamSession {
     track_id: u32,
     time_base: Option<TimeBase>,
     current_frame: u64,
+    /// After a seek: decoded frames before this one are dropped, so output starts on it.
+    seek_target: Option<u64>,
     finished: bool,
 }
+
+/// How far before a seek target decoding starts, so lossy decoders (MDCT overlap, MP3 bit
+/// reservoir) are warmed up by the time the target frame is reached.
+const SEEK_PREROLL_DIVISOR: u64 = 10;
 
 impl DecodedAudioStreamSession {
     pub fn open_path(path: &Path, format_id: &str) -> Result<Self> {
@@ -124,6 +130,7 @@ impl DecodedAudioStreamSession {
             track_id,
             time_base,
             current_frame: 0,
+            seek_target: None,
             finished: false,
         })
     }
@@ -146,8 +153,11 @@ impl DecodedAudioStreamSession {
             .metadata
             .frame_length
             .map_or(target_frame, |length| target_frame.min(length));
-        let target_seconds = target_frame as f64 / self.metadata.sample_rate.max(1) as f64;
-        let seeked = self
+        let preroll = u64::from(self.metadata.sample_rate) / SEEK_PREROLL_DIVISOR;
+        let seek_frame = target_frame.saturating_sub(preroll);
+        let target_seconds = seek_frame as f64 / self.metadata.sample_rate.max(1) as f64;
+        self
+
             .format
             .seek(
                 SeekMode::Accurate,
@@ -157,10 +167,13 @@ impl DecodedAudioStreamSession {
                 },
             )
             .map_err(|error| FlutzError::Runtime(format!("decoded audio seek failed: {error}")))?;
+        // The reader lands on a packet boundary at or before the request; decoding drops the
+        // frames up to the target by packet timestamp (see decode_packet_into_pending).
         self.decoder.reset();
         self.reusable = None;
         self.pending_samples.clear();
-        self.current_frame = self.timestamp_to_frame(seeked.actual_ts).min(target_frame);
+        self.current_frame = target_frame;
+        self.seek_target = Some(target_frame);
         self.finished = false;
         Ok(self.current_frame)
     }
@@ -202,47 +215,25 @@ impl DecodedAudioStreamSession {
                 .saturating_add((copy_len / self.metadata.channels.max(1)) as u64);
         }
         while output.len() < target_samples {
-            let packet = match self.format.next_packet() {
-                Ok(packet) => packet,
-                Err(symphonia::core::errors::Error::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-                {
-                    self.finished = true;
-                    break;
-                }
-                Err(error) => {
-                    return Err(FlutzError::Runtime(format!(
-                        "packet read failed for {}: {error}",
-                        self.format_id
-                    )))
-                }
-            };
-            if packet.track_id() != self.track_id {
-                continue;
+            if self.pending_samples.is_empty() && !self.decode_packet_into_pending()? {
+                break;
             }
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
-                Err(error) => return Err(FlutzError::Runtime(format!("decode failed: {error}"))),
-            };
-            let spec = *decoded.spec();
-            let frame_capacity = decoded.capacity() as u64;
-            copy_audio_buffer(decoded, spec, frame_capacity, &mut self.reusable);
-            let (_, buffer) = self.reusable.as_ref().expect("sample buffer initialized");
-            let remaining = target_samples.saturating_sub(output.len());
-            let samples = &buffer.samples()[..buffer.samples().len().min(remaining)];
-            for sample in samples {
+            let copy_len = self
+                .pending_samples
+                .len()
+                .min(target_samples - output.len());
+            for sample in &self.pending_samples[..copy_len] {
                 let abs = sample.abs();
                 peak = peak.max(abs);
                 sum_squares += f64::from(*sample) * f64::from(*sample);
             }
-            output.extend_from_slice(samples);
-            sample_count += samples.len() as u64;
+            output.extend_from_slice(&self.pending_samples[..copy_len]);
+            self.pending_samples.drain(..copy_len);
+            sample_count += copy_len as u64;
             self.current_frame = self
                 .current_frame
-                .saturating_add((samples.len() / self.metadata.channels.max(1)) as u64);
+                .saturating_add((copy_len / self.metadata.channels.max(1)) as u64);
         }
-
         let rms = if sample_count == 0 {
             0.0
         } else {
@@ -256,6 +247,57 @@ impl DecodedAudioStreamSession {
             peak,
             rms,
         })
+    }
+
+    /// Decodes the next packet of the track into pending_samples; false at end of stream.
+    /// After a seek, frames before the seek target are dropped using the packet timestamp.
+    fn decode_packet_into_pending(&mut self) -> Result<bool> {
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(packet) => packet,
+                Err(symphonia::core::errors::Error::IoError(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    self.finished = true;
+                    return Ok(false);
+                }
+                Err(error) => {
+                    return Err(FlutzError::Runtime(format!(
+                        "packet read failed for {}: {error}",
+                        self.format_id
+                    )))
+                }
+            };
+            if packet.track_id() != self.track_id {
+                continue;
+            }
+            let packet_frame = self.timestamp_to_frame(packet.ts());
+            let decoded = match self.decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+                Err(error) => return Err(FlutzError::Runtime(format!("decode failed: {error}"))),
+            };
+            let spec = *decoded.spec();
+            let frame_capacity = decoded.capacity() as u64;
+            copy_audio_buffer(decoded, spec, frame_capacity, &mut self.reusable);
+            let (_, buffer) = self.reusable.as_ref().expect("sample buffer initialized");
+            let samples = buffer.samples();
+            let channels = self.metadata.channels.max(1);
+            let skip_frames = match self.seek_target {
+                Some(target) => {
+                    let packet_frames = (samples.len() / channels) as u64;
+                    if packet_frame.saturating_add(packet_frames) <= target {
+                        continue;
+                    }
+                    self.seek_target = None;
+                    target.saturating_sub(packet_frame) as usize
+                }
+                None => 0,
+            };
+            let skip_samples = skip_frames.saturating_mul(channels).min(samples.len());
+            self.pending_samples.extend_from_slice(&samples[skip_samples..]);
+            return Ok(true);
+        }
     }
 
     fn timestamp_to_frame(&self, timestamp: u64) -> u64 {

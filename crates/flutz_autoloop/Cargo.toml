@@ -1,0 +1,7 @@
+[package]
+name = "flutz_autoloop"
+edition.workspace = true
+description = "Frame-based loop candidate detection for decoded audio."
+
+[lints]
+workspace = true

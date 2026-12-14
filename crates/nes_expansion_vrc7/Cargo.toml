@@ -1,0 +1,11 @@
+[package]
+name = "nes_expansion_vrc7"
+edition.workspace = true
+publish = false
+description = "Konami VRC7 expansion sound hardware model."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

@@ -101,8 +101,13 @@ pub(super) fn draw_editor_controls(ui: &mut egui::Ui, app: &mut FlutzDesktopApp)
         egui::vec2(master_rect_width, row_height - 4.0),
     );
 
-    draw_soundfont_manager(ui, app, sound_rect);
-    draw_master_panel(ui, app, master_rect);
+    if app.chiptune_loaded() {
+        draw_nsf_panel(ui, app, sound_rect);
+        draw_chiptune_master_panel(ui, app, master_rect);
+    } else {
+        draw_soundfont_manager(ui, app, sound_rect);
+        draw_master_panel(ui, app, master_rect);
+    }
 }
 
 pub(super) fn draw_decoded_audio_editor_controls(ui: &mut egui::Ui, app: &mut FlutzDesktopApp) {
@@ -178,6 +183,7 @@ pub(super) fn draw_transport(ui: &mut egui::Ui, app: &mut FlutzDesktopApp) {
                     }
 
                     app.draw_playlist_transport_cluster_hook(ui);
+                    draw_chiptune_subsong_cluster(ui, app);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if audio_unavailable {
@@ -283,9 +289,9 @@ pub(super) fn draw_transport_seek_bar(
         egui::Stroke::new(1.5, egui::Color32::from_rgb(182, 184, 188)),
     );
 
-    if app.loop_enabled_value() && total_ticks > 0 {
-        let start_tick = app.loop_start_tick_value().min(total_ticks);
-        let end_tick = app.loop_end_tick_value().min(total_ticks).max(start_tick);
+    if let Some((start, end)) = app.transport_loop_range().filter(|_| total_ticks > 0) {
+        let start_tick = start.min(total_ticks);
+        let end_tick = end.min(total_ticks).max(start_tick);
         let start_x = egui::lerp(
             rect.left()..=rect.right(),
             start_tick as f32 / total_ticks as f32,

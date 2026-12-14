@@ -58,3 +58,27 @@ pub fn meter_decay_factor(elapsed_seconds: f32) -> f32 {
     };
     METER_DECAY_PER_60HZ_FRAME.powf(elapsed * 60.0)
 }
+
+/// Bottom of the dB meter scale; the top is 0 dBFS, where the output clips.
+pub const DB_METER_FLOOR_DB: f32 = -48.0;
+const DB_METER_RELEASE_SECONDS: f32 = 0.1;
+
+/// Meter height (0..=1) for a linear peak where 1.0 clips, on a dB scale from
+/// `DB_METER_FLOOR_DB` to 0 dBFS.
+pub fn db_meter_fraction(peak: f32) -> f32 {
+    if !(peak > 0.0) {
+        return 0.0;
+    }
+    (1.0 - 20.0 * peak.log10() / DB_METER_FLOOR_DB).clamp(0.0, 1.0)
+}
+
+/// Meter ballistics: rises to `target` at once, otherwise falls from `shown` with a
+/// `DB_METER_RELEASE_SECONDS` time constant.
+pub fn db_meter_ballistics(shown: f32, target: f32, elapsed_seconds: f32) -> f32 {
+    let elapsed = if elapsed_seconds.is_finite() {
+        elapsed_seconds.clamp(0.0, MAX_METER_DECAY_STEP_SECONDS)
+    } else {
+        0.0
+    };
+    target.max(shown * (-elapsed / DB_METER_RELEASE_SECONDS).exp())
+}

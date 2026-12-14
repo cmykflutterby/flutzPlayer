@@ -110,14 +110,7 @@ impl MixerEngine {
             return Ok(MixOutputReport {
                 output_meter: MeterReading::default(),
                 strips: Vec::new(),
-                allocation_stats: MixerAllocationStats::new(
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
+                allocation_stats: MixerAllocationStats::from_scratch(
                     0,
                     scratch_stats
                         .retained_bytes
@@ -182,7 +175,7 @@ impl MixerEngine {
         for index in 0..strip_count {
             let strip = input_at(index);
             self.scratch.input_meters.push(strip.block.meter());
-            self.scratch.active_ids.insert(strip.identity.strip_id);
+            self.scratch.active_ids.insert(strip.identity.strip_id());
         }
         self.strips
             .retain(|strip_id, _| self.scratch.active_ids.contains(strip_id));
@@ -192,10 +185,7 @@ impl MixerEngine {
             let strip = input_at(index);
             let session_excluded = strip.controls.session_excluded(solo_active);
             let session_gain = strip.controls.session_gain(solo_active);
-            let runtime = self
-                .strips
-                .entry(strip.identity.strip_id)
-                .or_insert_with(StripRuntimeState::default);
+            let runtime = self.strips.entry(strip.identity.strip_id()).or_default();
 
             if session_excluded {
                 runtime.reverb.reset();
@@ -309,10 +299,7 @@ impl MixerEngine {
             let strip = input_at(index);
             let input_meter = self.scratch.input_meters[index];
             let prepared = &self.scratch.prepared[index];
-            let runtime = self
-                .strips
-                .entry(strip.identity.strip_id)
-                .or_insert_with(StripRuntimeState::default);
+            let runtime = self.strips.entry(strip.identity.strip_id()).or_default();
             let lookahead_gain = if strip.automatic_processing && !prepared.session_excluded {
                 if prepared.processed {
                     runtime.lookahead_gain(self.scratch.smart_mix_gains[index], lookahead_blocks)
@@ -431,15 +418,8 @@ impl MixerEngine {
 
         let output_meter = meter_from_frames(&self.scratch.output);
         let scratch_stats = self.scratch.stats();
-        let allocation_stats = MixerAllocationStats::new(
+        let allocation_stats = MixerAllocationStats::from_scratch(
             processed_inputs,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
             scratch_stats
                 .retained_bytes
                 .saturating_sub(scratch_before_bytes),

@@ -1,0 +1,24 @@
+[package]
+name = "nes_render_authentic"
+edition.workspace = true
+publish = false
+description = "Authentic NES audio renderer: stepped generators, nonlinear mixing, hardware filtering and resampling."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+nes_render_common = { path = "../nes_render_common" }
+
+[dev-dependencies]
+nes_expansion_vrc6 = { path = "../nes_expansion_vrc6" }
+
+[features]
+default = ["vrc6", "vrc7", "fds", "mmc5", "n163", "s5b"]
+vrc6 = []
+vrc7 = []
+fds = []
+mmc5 = []
+n163 = []
+s5b = []
+
+[lints]
+workspace = true

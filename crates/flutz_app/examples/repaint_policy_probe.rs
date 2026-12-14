@@ -176,13 +176,13 @@ fn check_source_wiring() -> ProbeResult {
         update.contains("self.refresh_realtime_feedback(frame_seconds);"),
         "update() does not pass frame time to refresh_realtime_feedback",
     )?;
-    let new_fn = function_body(&lifecycle, "fn new(")?;
+    let new_fn = function_body(&lifecycle, "fn new_with_context(")?;
     let waker_at = new_fn
         .find("app.playback.set_ui_waker(")
-        .ok_or("new() does not install the playback UI waker")?;
+        .ok_or("new_with_context() does not install the playback UI waker")?;
     let media_waker_at = new_fn
         .find("app.media_controls.set_command_waker(")
-        .ok_or("new() does not install the media command waker")?;
+        .ok_or("new_with_context() does not install the media command waker")?;
     let launch_at = new_fn
         .find("config.launch_open_path")
         .ok_or("new() launch path handling not found")?;

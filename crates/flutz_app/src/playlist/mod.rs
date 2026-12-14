@@ -4,9 +4,9 @@ pub mod persistence;
 
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub enum PlaylistRepeatMode {
-    #[default]
     Off,
     Track,
+    #[default]
     Playlist,
 }
 
@@ -63,7 +63,7 @@ impl PlaylistEntry {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaylistState {
     pub entries: Vec<PlaylistEntry>,
     pub current_index: Option<usize>,
@@ -77,6 +77,26 @@ pub struct PlaylistState {
     shuffled_order: Vec<usize>,
     shuffled_cursor: usize,
     random_counter: u64,
+}
+
+/// New playlists repeat the whole playlist.
+impl Default for PlaylistState {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            current_index: None,
+            file_path: None,
+            dirty: false,
+            loop_enabled: true,
+            repeat_mode: PlaylistRepeatMode::Playlist,
+            order_mode: PlaylistOrderMode::default(),
+            shuffle_seed: 0,
+            history: Vec::new(),
+            shuffled_order: Vec::new(),
+            shuffled_cursor: 0,
+            random_counter: 0,
+        }
+    }
 }
 
 impl PlaylistState {

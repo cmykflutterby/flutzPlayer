@@ -357,7 +357,7 @@ fn mix_stems_with_controls(
         .iter()
         .enumerate()
         .map(|(index, stem)| MixerStripInput {
-            identity: MixerStripIdentity {
+            identity: MixerStripIdentity::Midi {
                 strip_id: StripId(index as u64 + 1),
                 soundfont_id: SoundFontId::new(stem.identity.soundfont_id.clone()),
                 midi_channel: stem.identity.midi_channel.unwrap_or(0),

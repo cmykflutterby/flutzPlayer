@@ -28,7 +28,7 @@ pub use maintenance::{
 };
 pub use state::{
     MemoryDomainSnapshot, MemoryRuntime, MemoryRuntimeSnapshot, MemoryThreadGuard,
-    MemoryTotalsSnapshot, OsMemorySnapshot, PREWARM_MAX_BYTES_PER_DOMAIN,
+    MemoryTotalsSnapshot, MemoryWorkerGuard, OsMemorySnapshot, PREWARM_MAX_BYTES_PER_DOMAIN,
 };
 
 static MEMORY_RUNTIME: OnceLock<Arc<MemoryRuntime>> = OnceLock::new();
@@ -57,6 +57,10 @@ pub fn bind_current_thread(domain: MemoryDomain) -> MemoryThreadGuard {
     global().bind_current_thread(domain)
 }
 
+pub fn bind_worker_thread(domain: MemoryDomain) -> MemoryWorkerGuard {
+    global().bind_worker_thread(domain)
+}
+
 pub fn decay_domain(domain: MemoryDomain) {
     global().decay_domain(domain);
 }
@@ -79,6 +83,10 @@ pub fn remediate_idle_os_pressure(playback_active: bool) {
 
 pub fn aggressive_release() {
     global().aggressive_release();
+}
+
+pub fn domain_page_bytes() -> Vec<(&'static str, usize, usize)> {
+    global().domain_page_bytes()
 }
 
 pub fn record_audio_working_set() {

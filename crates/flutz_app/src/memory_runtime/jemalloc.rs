@@ -49,6 +49,16 @@ pub(super) fn bind_thread_to_arena(arena: usize) -> Result<(), String> {
 }
 
 #[cfg(feature = "jemalloc-memory")]
+pub(super) fn current_thread_arena() -> Result<usize, String> {
+    mallctl_read_u32("thread.arena").map(|arena| arena as usize)
+}
+
+#[cfg(feature = "jemalloc-memory")]
+pub(super) fn flush_thread_cache() -> Result<(), String> {
+    mallctl_action("thread.tcache.flush")
+}
+
+#[cfg(feature = "jemalloc-memory")]
 pub(super) fn decay_arena(arena: usize) -> Result<(), String> {
     mallctl_action(&format!("arena.{arena}.decay"))
 }

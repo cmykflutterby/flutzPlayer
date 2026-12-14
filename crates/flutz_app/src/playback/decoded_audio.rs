@@ -22,15 +22,11 @@ impl PlaybackController {
                 "decoded audio stream has no usable sample rate or channel layout".to_owned(),
             ));
         }
-        if let Some(audio) = &mut self.audio {
-            if let Err(error) = audio.pause() {
-                self.audio_error = Some(format!("audio pause failed: {error}"));
-            }
-        }
-        memory_runtime::record_audio_working_set();
-        self.audio = None;
+        self.pause_device_for_load();
+
         self.audio_error = None;
         self.engine = None;
+        self.chiptune = None;
         self.loaded_midi = None;
         self.loaded_midi_bytes = None;
         self.loaded_soundfonts.clear();
@@ -43,17 +39,8 @@ impl PlaybackController {
             midi_strips.clear();
         }
 
-        self.audio_config = AudioDeviceConfig {
-            sample_rate: buffer.summary.sample_rate,
-            channels: 2,
-            internal_block_frames: PlaybackConfig::default().block_frames as u16,
-            ..AudioDeviceConfig::default()
-        };
-        if let Ok(mut analyzer) = self.visualizer_analyzer.lock() {
-            *analyzer = VisualizerAnalyzer::new(VisualizerAnalyzerConfig::with_sample_rate(
-                self.audio_config.sample_rate,
-            ));
-        }
+        let output_sample_rate = self.session_sample_rate();
+
 
         let metadata = DecodedAudioTransportMetadata {
             path,
@@ -82,17 +69,12 @@ impl PlaybackController {
             buffer.samples,
             peq,
             PlaybackConfig::default().block_frames,
+            output_sample_rate,
         )?)));
         self.mixer
             .lock()
             .map_err(|_| FlutzError::Runtime("mixer lock is poisoned".to_owned()))?
             .reset_state_and_release_scratch();
-        if let Ok(mut snapshot_history) = self.latest_snapshot.lock() {
-            snapshot_history.clear();
-        }
-        self.reset_visualizer_to_silence();
-        self.rendered_frame_clock.store(0, Ordering::Relaxed);
-        self.reset_flux_guard();
         self.soundfont_cache.release_unused();
         self.render_scratch
             .lock()
@@ -100,8 +82,7 @@ impl PlaybackController {
                 FlutzError::Runtime("playback render scratch lock is poisoned".to_owned())
             })?
             .release_capacity();
-        memory_runtime::decay_idle_reuse_preserving(false);
-        memory_runtime::release_after_content_change();
+        self.reset_output_after_load();
         Ok(summary)
     }
 
@@ -123,15 +104,11 @@ impl PlaybackController {
                 "decoded audio stream has no usable sample rate or channel layout".to_owned(),
             ));
         }
-        if let Some(audio) = &mut self.audio {
-            if let Err(error) = audio.pause() {
-                self.audio_error = Some(format!("audio pause failed: {error}"));
-            }
-        }
-        memory_runtime::record_audio_working_set();
-        self.audio = None;
+        self.pause_device_for_load();
+
         self.audio_error = None;
         self.engine = None;
+        self.chiptune = None;
         self.loaded_midi = None;
         self.loaded_midi_bytes = None;
         self.loaded_soundfonts.clear();
@@ -144,17 +121,8 @@ impl PlaybackController {
             midi_strips.clear();
         }
 
-        self.audio_config = AudioDeviceConfig {
-            sample_rate: stream_metadata.sample_rate,
-            channels: 2,
-            internal_block_frames: PlaybackConfig::default().block_frames as u16,
-            ..AudioDeviceConfig::default()
-        };
-        if let Ok(mut analyzer) = self.visualizer_analyzer.lock() {
-            *analyzer = VisualizerAnalyzer::new(VisualizerAnalyzerConfig::with_sample_rate(
-                self.audio_config.sample_rate,
-            ));
-        }
+        let output_sample_rate = self.session_sample_rate();
+
 
         let frame_length = stream_metadata.frame_length.unwrap_or(0);
         let duration_seconds = stream_metadata
@@ -184,18 +152,13 @@ impl PlaybackController {
                 session,
                 peq,
                 PlaybackConfig::default().block_frames,
+                output_sample_rate,
             )?,
         )));
         self.mixer
             .lock()
             .map_err(|_| FlutzError::Runtime("mixer lock is poisoned".to_owned()))?
             .reset_state_and_release_scratch();
-        if let Ok(mut snapshot_history) = self.latest_snapshot.lock() {
-            snapshot_history.clear();
-        }
-        self.reset_visualizer_to_silence();
-        self.rendered_frame_clock.store(0, Ordering::Relaxed);
-        self.reset_flux_guard();
         self.soundfont_cache.release_unused();
         self.render_scratch
             .lock()
@@ -203,8 +166,7 @@ impl PlaybackController {
                 FlutzError::Runtime("playback render scratch lock is poisoned".to_owned())
             })?
             .release_capacity();
-        memory_runtime::decay_idle_reuse_preserving(false);
-        memory_runtime::release_after_content_change();
+        self.reset_output_after_load();
         Ok(summary)
     }
 
@@ -214,6 +176,12 @@ impl PlaybackController {
             .and_then(|decoded| decoded.lock().ok().map(|decoded| decoded.metadata.clone()))
     }
 
+    /// Output frames the loaded decoded stream rendered as silence because its cache had not
+    /// caught up, since it was loaded.
+    pub fn decoded_stream_miss_frames(&self) -> Option<u64> {
+        let decoded = self.decoded_audio.as_ref()?;
+        decoded.lock().ok().map(|decoded| decoded.stream_miss_frames)
+    }
     pub fn decoded_stream_cache_debug(&self) -> Option<DecodedStreamCacheDebug> {
         self.decoded_audio.as_ref().and_then(|decoded| {
             decoded
@@ -235,17 +203,19 @@ impl PlaybackController {
             .unwrap_or(false)
     }
 
-    pub fn set_decoded_peq_config(&mut self, config: PeqConfig) -> Result<u64> {
-        let prepared = PeqProcessor::prepare_config(config).map_err(|error| {
-            FlutzError::InvalidInput(format!("invalid decoded audio PEQ config: {error}"))
-        })?;
+    pub fn set_decoded_peq_config(&mut self, mut config: PeqConfig) -> Result<u64> {
         let decoded = self.decoded_audio.as_ref().ok_or_else(|| {
             FlutzError::InvalidInput("load decoded audio before editing PEQ".to_owned())
         })?;
-        decoded
+        let mut decoded = decoded
             .lock()
-            .map_err(|_| FlutzError::Runtime("decoded audio lock is poisoned".to_owned()))?
-            .set_peq_prepared_config(prepared)
+            .map_err(|_| FlutzError::Runtime("decoded audio lock is poisoned".to_owned()))?;
+        // PEQ runs after rate conversion, so its filters are designed at the output rate.
+        config.sample_rate_hz = decoded.output_sample_rate();
+        let prepared = PeqProcessor::prepare_config(config).map_err(|error| {
+            FlutzError::InvalidInput(format!("invalid decoded audio PEQ config: {error}"))
+        })?;
+        decoded.set_peq_prepared_config(prepared)
     }
 
     pub fn decoded_render_probe(&mut self, frames: usize) -> Result<DecodedRenderProbeReport> {
@@ -263,9 +233,11 @@ impl PlaybackController {
             .map_err(|_| FlutzError::Runtime("decoded audio lock is poisoned".to_owned()))?;
         decoded.play();
         let retained_before = decoded.retained_scratch_bytes();
-        let meter = render_decoded_audio_stereo(&mut decoded, &mut output, output_gain)?;
+        let misses_before = decoded.stream_miss_frames;
+        let (meter, _) = render_decoded_audio_stereo(&mut decoded, &mut output, output_gain)?;
         let retained_after = decoded.retained_scratch_bytes();
         let peq_generation = decoded.peq_generation();
+        let stream_miss_frames = decoded.stream_miss_frames - misses_before;
         drop(decoded);
         if let Ok(mut analyzer) = self.visualizer_analyzer.lock() {
             let frame = analyzer.ingest_interleaved_stereo(
@@ -281,6 +253,7 @@ impl PlaybackController {
             rms: meter.rms,
             peq_generation,
             scratch_growth_bytes: retained_after.saturating_sub(retained_before),
+            stream_miss_frames,
         })
     }
 }

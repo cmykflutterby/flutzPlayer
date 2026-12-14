@@ -303,7 +303,7 @@ pub(in crate::playback) fn render_mixed_audio(
     let mixer_frame_bytes = 0usize;
     for (route_index, route) in scratch.rendered_routes.iter().enumerate() {
         let identity = route.identity(&scratch.blocks);
-        let mixer_identity = MixerStripIdentity {
+        let mixer_identity = MixerStripIdentity::Midi {
             strip_id: route.strip_id,
             soundfont_id: SoundFontId::new(identity.soundfont_id.clone()),
             midi_channel: identity.midi_channel.unwrap_or(0),
@@ -337,7 +337,7 @@ pub(in crate::playback) fn render_mixed_audio(
         }
         scratch.mixer_input_routes.push(MixerInputRoute {
             rendered_route_index: None,
-            identity: MixerStripIdentity {
+            identity: MixerStripIdentity::Midi {
                 strip_id: candidate.strip_id,
                 soundfont_id: SoundFontId::new(candidate.identity.soundfont_id.clone()),
                 midi_channel: candidate.identity.midi_channel.unwrap_or(0),
@@ -401,7 +401,7 @@ pub(in crate::playback) fn render_mixed_audio(
     };
     snapshot.strips.append(&mut scratch.visual_metadata);
     for strip in &report.strips {
-        if let Some(visual) = snapshot.strips.get_mut(&strip.identity.strip_id) {
+        if let Some(visual) = snapshot.strips.get_mut(&strip.identity.strip_id()) {
             visual.audible = strip.audible && visual.meter.peak > f32::EPSILON;
         }
     }
@@ -496,7 +496,18 @@ fn build_strip_mix_diagnostics(
     strip_reports
         .iter()
         .zip(mixer_input_routes)
-        .map(|(report, route)| {
+        .filter_map(|(report, route)| {
+            // MIDI diagnostics only; other sources have no SoundFont or program to report.
+            let MixerStripIdentity::Midi {
+                strip_id,
+                soundfont_id,
+                midi_channel,
+                midi_program,
+                is_percussion,
+            } = &report.identity
+            else {
+                return None;
+            };
             let (left_pan_gain, right_pan_gain) = route.controls.pan_gains();
             let session_gain = route.controls.session_gain(report.solo_active);
             let (display_name, active_notes) = route
@@ -509,13 +520,13 @@ fn build_strip_mix_diagnostics(
                     )
                 })
                 .unwrap_or((None, Vec::new()));
-            RenderProbeStripMixDiagnostics {
-                strip_id: report.identity.strip_id,
-                soundfont_id: report.identity.soundfont_id.as_str().to_owned(),
+            Some(RenderProbeStripMixDiagnostics {
+                strip_id: *strip_id,
+                soundfont_id: soundfont_id.as_str().to_owned(),
                 display_name,
-                midi_channel: report.identity.midi_channel,
-                midi_program: report.identity.midi_program,
-                is_percussion: report.identity.is_percussion,
+                midi_channel: *midi_channel,
+                midi_program: *midi_program,
+                is_percussion: *is_percussion,
                 input_meter: report.input_meter,
                 estimated_post_peak: report.input_meter.peak * report.applied_gain,
                 estimated_post_rms: report.input_meter.rms * report.applied_gain,
@@ -531,7 +542,7 @@ fn build_strip_mix_diagnostics(
                 solo: route.controls.solo,
                 audible: report.audible,
                 active_notes,
-            }
+            })
         })
         .collect()
 }

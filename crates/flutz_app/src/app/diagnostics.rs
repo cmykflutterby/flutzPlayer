@@ -9,8 +9,14 @@ impl FlutzDesktopApp {
         self.release_edit_mode
     }
 
+    /// Collapse state of the editor panel row. Chiptune content (FAM/NES panel, master and
+    /// mixer) keeps its own session flag, open until collapsed; other content shares one flag.
     pub fn release_editor_panels_collapsed(&self) -> bool {
-        self.release_editor_panels_collapsed
+        if self.chiptune_loaded() {
+            !self.chiptune_editor_panels_open
+        } else {
+            self.release_editor_panels_collapsed
+        }
     }
 
     pub fn toggle_release_edit_mode(&mut self) {
@@ -72,7 +78,11 @@ impl FlutzDesktopApp {
     }
 
     pub fn toggle_release_editor_panels_collapsed(&mut self) {
-        self.release_editor_panels_collapsed = !self.release_editor_panels_collapsed;
+        if self.chiptune_loaded() {
+            self.chiptune_editor_panels_open = !self.chiptune_editor_panels_open;
+        } else {
+            self.release_editor_panels_collapsed = !self.release_editor_panels_collapsed;
+        }
     }
 
     pub fn set_run_state(&mut self, run_state: AppRunState) {
@@ -85,6 +95,10 @@ impl FlutzDesktopApp {
     }
 
     pub fn project_title(&self) -> &str {
+        // Chiptune titles combine album and subsong name; every edit and subsong swap refreshes them.
+        if self.chiptune_loaded() {
+            return &self.project_title;
+        }
         if self.current_path.is_some() && !self.metadata_edit_state.project_name.trim().is_empty() {
             return &self.metadata_edit_state.project_name;
         }
@@ -114,6 +128,7 @@ impl FlutzDesktopApp {
         match self.active_content_kind() {
             Some(ContentKind::DecodedAudio | ContentKind::DecodedAudioWrapper) => "sample-frames",
             Some(ContentKind::Midi | ContentKind::Fmid) => "ticks",
+            Some(ContentKind::Chiptune) => "play-ticks",
             None => "ticks",
         }
     }
@@ -122,6 +137,7 @@ impl FlutzDesktopApp {
         match self.active_content_kind() {
             Some(ContentKind::DecodedAudio | ContentKind::DecodedAudioWrapper) => "f:",
             Some(ContentKind::Midi | ContentKind::Fmid) => "t:",
+            Some(ContentKind::Chiptune) => "p:",
             None => "t:",
         }
     }
@@ -434,6 +450,7 @@ impl FlutzDesktopApp {
         }
 
         self.transport_position = self.playback.transport_fraction();
+        self.refresh_chiptune_meter_levels(elapsed_seconds);
 
         let mut snapshot = std::mem::take(&mut self.realtime_snapshot_buffer);
         self.playback.copy_audible_snapshot_into(&mut snapshot);

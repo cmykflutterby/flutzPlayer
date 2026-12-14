@@ -2,9 +2,7 @@ use std::{env, fs, path::PathBuf};
 
 use flutz_app::{app::SoundFontCatalogEntry, playback::PlaybackController};
 use flutz_fmid::read_fmid;
-use flutz_formats::{
-    builtin_registry, decode_path_samples_with_symphonia, ContentKind, MasteringCapability,
-};
+use flutz_formats::{decode_path_samples_with_symphonia, ContentKind, MasteringCapability};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
@@ -13,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.push("encoded-audio/mp3-44100-stereo.mp3".to_owned());
     }
 
-    let registry = builtin_registry();
+    let registry = flutz_app::app_format_registry();
     let mut loaded_count = 0usize;
     for input in args {
         let path = PathBuf::from(&input);

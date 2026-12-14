@@ -1,0 +1,31 @@
+[package]
+name = "flutz_chiptune"
+edition.workspace = true
+publish = false
+description = "flutzPlayer chiptune playback: subsong selection, transport, renderer selection and mixer adaptation."
+
+[dependencies]
+nsf_system = { path = "../nsf_system", default-features = false }
+nes_render_authentic = { path = "../nes_render_authentic", default-features = false }
+nes_render_enhanced = { path = "../nes_render_enhanced", default-features = false }
+flutz_format_nsf = { path = "../flutz_format_nsf" }
+flutz_mixer = { path = "../flutz_mixer" }
+flutz_core = { path = "../flutz_core" }
+nes_hardware = { path = "../nes_hardware" }
+
+[dev-dependencies]
+nsf_format = { path = "../nsf_format" }
+flutz_formats = { path = "../flutz_formats" }
+nes_expansion_vrc6 = { path = "../nes_expansion_vrc6" }
+
+[features]
+default = ["vrc6", "vrc7", "fds", "mmc5", "n163", "s5b"]
+vrc6 = ["nsf_system/vrc6", "nes_render_authentic/vrc6", "nes_render_enhanced/vrc6"]
+vrc7 = ["nsf_system/vrc7", "nes_render_authentic/vrc7", "nes_render_enhanced/vrc7"]
+fds = ["nsf_system/fds", "nes_render_authentic/fds", "nes_render_enhanced/fds"]
+mmc5 = ["nsf_system/mmc5", "nes_render_authentic/mmc5", "nes_render_enhanced/mmc5"]
+n163 = ["nsf_system/n163", "nes_render_authentic/n163", "nes_render_enhanced/n163"]
+s5b = ["nsf_system/s5b", "nes_render_authentic/s5b", "nes_render_enhanced/s5b"]
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-## Developer Build Guide
+# Developer Build Guide
 
 ## Design Philosophy
 
@@ -103,8 +103,8 @@ opening; development executables and command-line tools do not register a
 launcher. Direct desktop integration does not support `%` or `=` in the
 AppImage's own path; move it to a path without those characters and launch it
 directly to register it. The AppDir resources for packaging are
-[`flutzplayer.desktop`](build/linux/appimage/flutzplayer.desktop) and
-[`flutzplayer.png`](build/linux/appimage/flutzplayer.png).
+[`flutzplayer.desktop`](linux/appimage/flutzplayer.desktop) and
+[`flutzplayer.png`](linux/appimage/flutzplayer.png).
 
 To run the Linux desktop-integration probe directly on the build/test machine
 or VM, install `desktop-file-validate`, `gio`, `xvfb-run`, `xdotool`, and `jq`, and
@@ -379,5 +379,61 @@ The workflow runs three jobs in parallel and then one assembly job:
 
 **NOTES:**
 
-- [build.ps1](build.ps1): workspace build + drop staging
-- [build-dat.ps1](build-dat.ps1): DAT generation from [assets/dat-manifest.toml](assets/dat-manifest.toml)
+- [build.ps1](../build.ps1): workspace build + drop staging
+- [build-dat.ps1](../build-dat.ps1): DAT generation from [assets/dat-manifest.toml](../assets/dat-manifest.toml)
+
+## SoundFonts and DAT asset packs
+
+The [DAT manifest](../assets/dat-manifest.toml) defines the packaged SoundFonts,
+their display names, and the default set. Edit the manifest and run
+`.\build-dat.ps1` from the repository root to build an asset pack with a
+different selection.
+
+A DAT fileset stores concatenated assets behind an index and splits the
+result into numbered files. Configurable packing order and part sizes let
+packagers tune the layout for distribution and I/O. The packer stores
+SoundFont analysis and an instrument map alongside each font so the player
+can load individual instruments on demand without loading an entire font.
+See the [file format design](../docs/file-formats.md) for the DAT, FMID, and
+decoded-audio wrapper layouts.
+
+### SoundFont credits
+
+See the source links for current attribution and license terms. The DAT
+manifest is authoritative for what ships in a full package.
+
+| Set | Source | License noted by project |
+| --- | --- | --- |
+| 8-bit | [8bitsf](https://musical-artifacts.com/artifacts/23) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.en) |
+| Retro | [Arachno SoundFont](https://www.arachnosoft.com/main/soundfont.php?documentation=fullscreen#copyright) | Free for non-commercial use |
+| General MIDI | [FluidR3](https://member.keymusician.com/Member/FluidR3_GM/index.html) | Public domain |
+| Roland | [Patch93 and xan1242's SC-55 SoundFont](https://github.com/nitro-shoe/sc-55-soundfont) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.en) |
+| OPL3 | [OPL3 SoundFont](https://musical-artifacts.com/artifacts/15) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.en) |
+| AWE-64 | [Sound Blaster Restoration Project](https://github.com/nitro-shoe/sound-blaster-restoration-project) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.en) |
+| GS | [SONiVOX GS250](https://www.sonivoxmi.com/) | See source |
+| SNES | [Super Nintendo unofficial update](https://musical-artifacts.com/artifacts/560/) | See source |
+| MegaDrive | [Ultimate MegaDrive](https://musical-artifacts.com/artifacts/24) | See source |
+| Wii | [Ultimate Wii](https://musical-artifacts.com/artifacts/542) | See source |
+| GM/GS/XG/SFX | [Timbres Of Heaven](https://midkar.com/SoundFonts/index.html) | See source |
+| Simple GM | [TimGM](https://github.com/arbruijn/TimGM6mb) | See source |
+| XG | [Yamaha XG](https://musical-artifacts.com/artifacts/2569) | See source |
+| HiDef (not bundled) | [HiDef Roland SC-88Pro](https://musical-artifacts.com/artifacts/2525) | [CC BY 3.0 Unported](https://creativecommons.org/licenses/by/3.0/deed.en) |
+
+## Workspace crate map
+
+See the [workspace manifest](../Cargo.toml) for the full crate list.
+
+| Area | Crates and responsibilities |
+| --- | --- |
+| Desktop app | `flutz_app` owns the UI, metadata editor, and playback orchestration; `flutz_core` defines shared types. |
+| Platform integration | `flutz_audio_sdl3` is the default audio backend; `flutz_audio_wasapi` provides the optional Windows backend. `flutz_fs_sdl3` handles filesystem I/O; `flutz_media_controls` provides Windows media controls. |
+| Formats | `flutz_formats` owns the registry and audio wrappers. The `flutz_format_*` crates register formats; `flutz_fmid` implements MIDI project persistence. |
+| MIDI and assets | `flutz_synth` schedules and routes playback through `rustystem`, a RustySynth-derived renderer. `flutz_dat` handles asset packs; `flutz_soundfont_tools` handles SoundFont conversion and analysis. |
+| Chiptunes | `flutz_chiptune`, `flutz_format_nsf`, `nsf_format`, `nsf_system`, and the `nes_*` crates handle NES playback, emulation, and rendering. |
+| Playback tools | `flutz_mixer` provides mixing and effects controls; `flutz_peq` provides parametric EQ; `flutz_autoloop` finds loop points. `flutz_visualizer_core` and `flutz_visualizer_egui` handle spectrum analysis and display. |
+
+## Project inspirations
+
+- **flutzBox**, the fantasy console that provided the original audio engine.
+- [RustySynth](https://github.com/sinshu/rustysynth), the MIDI renderer's lineage and behavior baseline.
+- [CoolSoft VirtualMIDISynth](https://coolsoft.altervista.org/en/virtualmidisynth), inspiration for layered SoundFont playback.

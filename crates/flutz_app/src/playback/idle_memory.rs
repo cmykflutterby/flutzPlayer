@@ -97,7 +97,7 @@ impl PlaybackController {
     }
 
     pub(super) fn prewarm_if_resuming_cold(&mut self) {
-        if self.engine.is_none() && self.decoded_audio.is_none() {
+        if self.engine.is_none() && self.decoded_audio.is_none() && self.chiptune.is_none() {
             return;
         }
         if self.playback_active() {

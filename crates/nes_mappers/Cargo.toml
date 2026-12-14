@@ -1,0 +1,27 @@
+[package]
+name = "nes_mappers"
+edition.workspace = true
+publish = false
+description = "NES/Famicom cartridge and NSF mappers: the Mapper trait, one file per mapper, and a factory registry."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+nes_io = { path = "../nes_io" }
+nes_expansion_vrc6 = { path = "../nes_expansion_vrc6", optional = true }
+nes_expansion_vrc7 = { path = "../nes_expansion_vrc7", optional = true }
+nes_expansion_fds = { path = "../nes_expansion_fds", optional = true }
+nes_expansion_mmc5 = { path = "../nes_expansion_mmc5", optional = true }
+nes_expansion_n163 = { path = "../nes_expansion_n163", optional = true }
+nes_expansion_s5b = { path = "../nes_expansion_s5b", optional = true }
+
+[features]
+default = ["vrc6", "vrc7", "fds", "mmc5", "n163", "s5b"]
+vrc6 = ["dep:nes_expansion_vrc6"]
+vrc7 = ["dep:nes_expansion_vrc7"]
+fds = ["dep:nes_expansion_fds"]
+mmc5 = ["dep:nes_expansion_mmc5"]
+n163 = ["dep:nes_expansion_n163"]
+s5b = ["dep:nes_expansion_s5b"]
+
+[lints]
+workspace = true

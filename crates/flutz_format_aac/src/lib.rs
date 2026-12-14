@@ -1,4 +1,6 @@
-use flutz_formats::{BackendKind, ContentKind, FormatDescriptor, MasteringCapability};
+use flutz_formats::{
+    BackendKind, ContentKind, FormatDescriptor, FormatRegistry, MasteringCapability,
+};
 
 pub const AAC_FORMAT: FormatDescriptor = FormatDescriptor {
     id: "aac",
@@ -11,3 +13,9 @@ pub const AAC_FORMAT: FormatDescriptor = FormatDescriptor {
     supports_metadata: true,
     supports_looping: true,
 };
+
+pub const AAC_FORMATS: &[FormatDescriptor] = &[AAC_FORMAT];
+
+pub fn register_aac_formats(registry: &mut FormatRegistry) {
+    registry.register_many(AAC_FORMATS);
+}

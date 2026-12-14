@@ -132,18 +132,18 @@ impl FlutzDesktopApp {
 
     pub fn set_loop_enabled(&mut self, enabled: bool) {
         let trace = self.begin_user_trace("transport.loop_enabled");
+        let off_default = self.playlist_repeat_off_default();
         if let Some(playlist) = self.playlist.as_mut() {
+            // ⟲ off returns the playlist to the ini default repeat mode.
             let desired_repeat_mode = if enabled {
                 PlaylistRepeatMode::Track
             } else {
-                PlaylistRepeatMode::Off
+                off_default
             };
 
             if playlist.repeat_mode != desired_repeat_mode {
                 playlist.set_repeat_mode(desired_repeat_mode);
-                if desired_repeat_mode != PlaylistRepeatMode::Playlist {
-                    playlist.loop_enabled = false;
-                }
+                playlist.loop_enabled = desired_repeat_mode == PlaylistRepeatMode::Playlist;
                 playlist.dirty = true;
             }
         }
@@ -185,6 +185,9 @@ impl FlutzDesktopApp {
     pub fn set_loop_start_tick(&mut self, tick: u64) {
         let trace = self.begin_user_trace("transport.loop_start_tick");
         let previous = self.loop_state_tuple();
+        if self.loop_start_tick != tick {
+            self.note_loop_endpoint_edit();
+        }
         self.loop_start_tick = tick;
         self.normalize_loop_state(true);
         let outcome = self.commit_loop_state_change(previous);
@@ -198,6 +201,9 @@ impl FlutzDesktopApp {
     pub fn set_loop_end_tick(&mut self, tick: u64) {
         let trace = self.begin_user_trace("transport.loop_end_tick");
         let previous = self.loop_state_tuple();
+        if self.loop_end_tick != tick {
+            self.note_loop_endpoint_edit();
+        }
         self.loop_end_tick = tick;
         self.normalize_loop_state(true);
         let outcome = self.commit_loop_state_change(previous);
@@ -230,10 +236,21 @@ impl FlutzDesktopApp {
     }
 
     pub fn transport_tick_length(&self) -> u64 {
+        if let Some(metadata) = self.playback.chiptune_transport_metadata() {
+            return metadata.length_play_ticks;
+        }
         self.playback
             .decoded_transport_metadata()
             .map(|metadata| metadata.frame_length)
             .unwrap_or_else(|| self.playback.midi_transport_metadata().tick_length)
+    }
+
+    pub fn transport_loop_range(&self) -> Option<(u64, u64)> {
+        if let Some(metadata) = self.playback.chiptune_transport_metadata() {
+            return metadata.loop_range_play_ticks;
+        }
+        self.loop_enabled
+            .then_some((self.loop_start_tick, self.loop_end_tick))
     }
 
     pub(super) fn apply_loop_defaults_after_load(&mut self, has_non_default_loop_config: bool) {
@@ -291,6 +308,11 @@ impl FlutzDesktopApp {
 
         if matches!(self.loop_mode, LoopMode::None) {
             self.loop_enabled = false;
+            return;
+        }
+
+        // Chiptune loops are resolved per subsong by the engine; only the toggle applies.
+        if self.chiptune_loaded() {
             return;
         }
 

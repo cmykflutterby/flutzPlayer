@@ -7,6 +7,8 @@ use flutz_mixer::{
     StereoFrame,
 };
 
+#[path = "mixer_probe/chip_identity.rs"]
+mod chip_identity;
 #[path = "mixer_probe/fixtures.rs"]
 mod fixtures;
 #[path = "mixer_probe/reporting.rs"]
@@ -41,13 +43,13 @@ fn main() {
         "baseline" | "stateful" | "solo" | "effects" | "invalid" | "neutral" | "ramp" | "pan"
         | "mute-tail" | "automatic" | "master-chain" | "silent-solo" | "smart-mix-balance"
         | "effects-quality" | "sparse-silence" | "scratch-reuse" | "extent-reuse"
-        | "scratch-release" => {
+        | "scratch-release" | "chip-identity" => {
             vec![requested.as_str()]
         }
         other => {
             eprintln!("unknown mixer_probe mode: {other}");
             eprintln!(
-                "valid modes: all, baseline, stateful, solo, effects, invalid, neutral, ramp, pan, mute-tail, automatic, master-chain, silent-solo, smart-mix-balance, effects-quality, sparse-silence, scratch-reuse, extent-reuse, scratch-release"
+                "valid modes: all, baseline, stateful, solo, effects, invalid, neutral, ramp, pan, mute-tail, automatic, master-chain, silent-solo, smart-mix-balance, effects-quality, sparse-silence, scratch-reuse, extent-reuse, scratch-release, chip-identity (not in all)"
             );
             std::process::exit(2);
         }
@@ -74,6 +76,7 @@ fn main() {
             "scratch-reuse" => run_scratch_reuse_probe(),
             "extent-reuse" => run_extent_reuse_probe(),
             "scratch-release" => run_scratch_release_probe(),
+            "chip-identity" => chip_identity::run_chip_identity_probe(),
             _ => unreachable!(),
         }
     }

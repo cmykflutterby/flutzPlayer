@@ -7,7 +7,10 @@ pub mod ring_buffer;
 pub mod stream;
 
 pub use callback::{AudioCallbackCounters, AudioCallbackStats};
-pub use device::{AudioDeviceConfig, AudioDeviceState, AudioMemoryHooks, AudioThreadBinder};
+pub use device::{
+    select_session_format, AudioDeviceConfig, AudioDeviceFormat, AudioDeviceState,
+    AudioMemoryHooks, AudioThreadBinder,
+};
 pub use diagnostics::{
     AudioDeviceDiagnostics, AudioFormatDiagnostics, AudioReferenceDiagnostics,
     AudioSdlLifecycleStats, RenderAheadState, RenderAheadTarget, UnderrunReport,

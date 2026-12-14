@@ -12,6 +12,10 @@ use flutz_app::playback::{RealtimeMixerSnapshot, RealtimeStripSnapshot};
 use flutz_core::StripId;
 use flutz_mixer::MeterReading;
 
+#[cfg(feature = "jemalloc-memory")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 type ProbeResult = Result<(), Box<dyn std::error::Error>>;
 
 fn main() -> ProbeResult {
@@ -48,16 +52,11 @@ fn check_maintenance_thread() -> ProbeResult {
     for (name, (reuse_critical, count_after)) in &after {
         let count_before = before.get(name).map_or(0, |(_, count)| *count);
         let ticks = count_after - count_before;
-        if *reuse_critical {
-            require(
-                ticks == 0,
-                &format!("maintenance thread decayed reuse-critical domain {name} ({ticks} times)"),
-            )?;
-        } else {
-            require(
-                ticks >= 2,
-                &format!("domain {name} decayed {ticks} times in 1.4 s at a 300 ms interval"),
-            )?;
+        require(
+            ticks >= 2,
+            &format!("domain {name} decayed {ticks} times in 1.4 s at a 300 ms interval"),
+        )?;
+        if !reuse_critical {
             idle_domains_decayed += 1;
         }
     }
@@ -193,7 +192,7 @@ fn check_source_wiring() -> ProbeResult {
             && update.contains("self.mixer_edit_buffer = mixer_snapshot;"),
         "update() must refill and keep the reusable mixer edit snapshot",
     )?;
-    let new_fn = function_body(&lifecycle, "fn new(")?;
+    let new_fn = function_body(&lifecycle, "fn new_with_context(")?;
     require(
         new_fn.contains("MemoryMaintenanceHandle::spawn("),
         "new() must start the memory maintenance thread",
@@ -201,13 +200,12 @@ fn check_source_wiring() -> ProbeResult {
 
     let maintenance = fs::read_to_string("crates/flutz_app/src/memory_runtime/maintenance.rs")?;
     require(
-        maintenance.contains("decay_all_idle_domains()")
-            && !maintenance.contains("decay_idle_reuse_preserving")
+        maintenance.contains("decay_idle_reuse_preserving(false)")
             && !maintenance.contains("purge_")
             && !maintenance.contains("release_idle_now")
             && maintenance.contains("service_idle_release_with(")
             && maintenance.contains("IDLE_DEEP_RELEASE_AFTER"),
-        "maintenance thread must only decay non-reuse-critical domains; arena purges go through the 15 min idle service",
+        "maintenance must advance configured decay for every arena; purges go through the idle service",
     )?;
 
     let diagnostics = fs::read_to_string("crates/flutz_app/src/app/diagnostics.rs")?;

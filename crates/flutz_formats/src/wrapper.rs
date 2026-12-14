@@ -3,6 +3,10 @@ use flutz_peq::{deserialize_preset_toml, serialize_preset_toml, PeqPresetFile};
 
 use crate::model::{LoopMode, LoopUnit, MediaLoop, MetadataField, NativeMetadata, TrackMetadata};
 
+mod loop_pairs;
+
+pub use loop_pairs::{LoopPairList, LoopPairRecord, LoopPairSelectionIssue, WrapperWarning};
+
 const MAGIC: &[u8; 4] = b"FWRP";
 const TABLE_MAGIC: &[u8; 4] = b"FTBL";
 const HEADER_SIZE: usize = 4 + 8 * 6;
@@ -16,6 +20,7 @@ impl WrapperChunkId {
     pub const SOURCE_AUDIO: Self = Self(*b"AUDO");
     pub const METADATA: Self = Self(*b"META");
     pub const LOOP: Self = Self(*b"LOOP");
+    pub const LOOP_PAIRS: Self = Self(*b"LPRS");
     pub const NATIVE_METADATA: Self = Self(*b"NMDT");
     pub const PEQ: Self = Self(*b"PEQ ");
 
@@ -23,6 +28,7 @@ impl WrapperChunkId {
         id == Self::SOURCE_AUDIO.0
             || id == Self::METADATA.0
             || id == Self::LOOP.0
+            || id == Self::LOOP_PAIRS.0
             || id == Self::NATIVE_METADATA.0
             || id == Self::PEQ.0
     }
@@ -55,6 +61,7 @@ pub struct FlutzAudioWrapper {
     pub source: SourceAudioBlock,
     pub metadata: TrackMetadata,
     pub loop_region: Option<MediaLoop>,
+    pub loop_pairs: Option<LoopPairList>,
     pub native_metadata: NativeMetadata,
     pub peq: Option<PeqPresetFile>,
     pub unknown_blocks: Vec<UnknownBlock>,
@@ -68,6 +75,7 @@ impl Default for FlutzAudioWrapper {
             source: SourceAudioBlock::default(),
             metadata: TrackMetadata::default(),
             loop_region: None,
+            loop_pairs: None,
             native_metadata: Vec::new(),
             peq: None,
             unknown_blocks: Vec::new(),
@@ -84,7 +92,31 @@ struct ChunkRecord {
     ordinal: u64,
 }
 
+#[derive(Debug)]
+pub struct WrapperReadReport {
+    pub wrapper: FlutzAudioWrapper,
+    pub warnings: Vec<WrapperWarning>,
+}
+
+#[derive(Debug)]
+pub struct WrapperWriteReport {
+    pub bytes: Vec<u8>,
+    pub warnings: Vec<WrapperWarning>,
+}
+
+/// For selection normalization, use `write_flutz_wrapper_with_report` and surface its warnings.
 pub fn write_flutz_wrapper(file: &FlutzAudioWrapper) -> Result<Vec<u8>> {
+    let report = write_flutz_wrapper_with_report(file)?;
+    if !report.warnings.is_empty() {
+        return Err(FlutzError::InvalidInput(format!(
+            "loop-pair selection requires normalization: {:?}; use write_flutz_wrapper_with_report",
+            report.warnings
+        )));
+    }
+    Ok(report.bytes)
+}
+
+pub fn write_flutz_wrapper_with_report(file: &FlutzAudioWrapper) -> Result<WrapperWriteReport> {
     if file.source.bytes.is_empty() {
         return Err(FlutzError::InvalidInput(
             "wrapper source audio payload is empty".to_owned(),
@@ -120,6 +152,20 @@ pub fn write_flutz_wrapper(file: &FlutzAudioWrapper) -> Result<Vec<u8>> {
         let text = serialize_preset_toml(peq)
             .map_err(|error| FlutzError::InvalidInput(error.to_string()))?;
         payloads.push((WrapperChunkId::PEQ.0, 0, write_utf8(&text), 4));
+    }
+    let mut warnings = Vec::new();
+    if let Some(pairs) = &file.loop_pairs {
+        let payload = loop_pairs::write_loop_pairs(pairs, file.loop_region, &mut warnings)?;
+        payloads.push((WrapperChunkId::LOOP_PAIRS.0, 0, payload, 5));
+    }
+    if file
+        .unknown_blocks
+        .iter()
+        .any(|block| block.chunk_id == WrapperChunkId::LOOP_PAIRS.0)
+    {
+        return Err(FlutzError::InvalidInput(
+            "LPRS cannot be supplied as an unknown wrapper chunk".to_owned(),
+        ));
     }
 
     let mut unknown = file.unknown_blocks.clone();
@@ -175,10 +221,25 @@ pub fn write_flutz_wrapper(file: &FlutzAudioWrapper) -> Result<Vec<u8>> {
     for (_chunk_id, _flags, payload, _ordinal) in payloads {
         out.extend_from_slice(&payload);
     }
-    Ok(out)
+    Ok(WrapperWriteReport {
+        bytes: out,
+        warnings,
+    })
 }
 
+/// For selection normalization, use `read_flutz_wrapper_with_report` and surface its warnings.
 pub fn read_flutz_wrapper(bytes: &[u8]) -> Result<FlutzAudioWrapper> {
+    let report = read_flutz_wrapper_with_report(bytes)?;
+    if !report.warnings.is_empty() {
+        return Err(FlutzError::InvalidInput(format!(
+            "loop-pair selection requires normalization: {:?}; use read_flutz_wrapper_with_report",
+            report.warnings
+        )));
+    }
+    Ok(report.wrapper)
+}
+
+pub fn read_flutz_wrapper_with_report(bytes: &[u8]) -> Result<WrapperReadReport> {
     if !bytes.starts_with(MAGIC) {
         return Err(FlutzError::InvalidInput(
             "missing flutz wrapper magic".to_owned(),
@@ -217,13 +278,21 @@ pub fn read_flutz_wrapper(bytes: &[u8]) -> Result<FlutzAudioWrapper> {
     let mut source = None;
     let mut metadata = None;
     let mut loop_region = None;
+    let mut pairs_payload = None;
     let mut native_metadata = Vec::new();
     let mut peq = None;
     let mut unknown_blocks = Vec::new();
 
     for record in &records {
-        let start = record.offset as usize;
-        let end = start.saturating_add(record.length as usize);
+        let start = usize::try_from(record.offset).map_err(|_| {
+            FlutzError::InvalidInput("wrapper chunk offset cannot fit in memory".to_owned())
+        })?;
+        let length = usize::try_from(record.length).map_err(|_| {
+            FlutzError::InvalidInput("wrapper chunk length cannot fit in memory".to_owned())
+        })?;
+        let end = start
+            .checked_add(length)
+            .ok_or_else(|| FlutzError::InvalidInput("wrapper chunk extent overflows".to_owned()))?;
         if end > bytes.len() {
             return Err(FlutzError::InvalidInput(format!(
                 "wrapper chunk {:?} is out of bounds",
@@ -235,6 +304,13 @@ pub fn read_flutz_wrapper(bytes: &[u8]) -> Result<FlutzAudioWrapper> {
             id if id == WrapperChunkId::SOURCE_AUDIO.0 => source = Some(read_source(payload)?),
             id if id == WrapperChunkId::METADATA.0 => metadata = Some(read_metadata(payload)?),
             id if id == WrapperChunkId::LOOP.0 => loop_region = Some(read_loop(payload)?),
+            id if id == WrapperChunkId::LOOP_PAIRS.0 => {
+                if pairs_payload.replace(payload).is_some() {
+                    return Err(FlutzError::InvalidInput(
+                        "duplicate LPRS wrapper chunk".to_owned(),
+                    ));
+                }
+            }
             id if id == WrapperChunkId::NATIVE_METADATA.0 => {
                 native_metadata = read_native_metadata(payload)?;
             }
@@ -263,16 +339,22 @@ pub fn read_flutz_wrapper(bytes: &[u8]) -> Result<FlutzAudioWrapper> {
         }
     }
 
-    Ok(FlutzAudioWrapper {
+    let mut warnings = Vec::new();
+    let loop_pairs = pairs_payload
+        .map(|payload| loop_pairs::read_loop_pairs(payload, loop_region, &mut warnings))
+        .transpose()?;
+    let wrapper = FlutzAudioWrapper {
         header_flags,
         chunk_table_flags,
         source: source.unwrap_or_default(),
         metadata: metadata.unwrap_or_default(),
         loop_region,
+        loop_pairs,
         native_metadata,
         peq,
         unknown_blocks,
-    })
+    };
+    Ok(WrapperReadReport { wrapper, warnings })
 }
 
 fn read_chunk_table(bytes: &[u8], header_chunk_count: usize) -> Result<(u64, Vec<ChunkRecord>)> {

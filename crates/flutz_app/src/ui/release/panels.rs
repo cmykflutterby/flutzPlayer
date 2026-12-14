@@ -126,10 +126,14 @@ pub(super) fn draw_soundfont_manager(
 
     panel_ui.add_space(12.0);
 
-    draw_release_loop_controls(&mut panel_ui, app);
+    draw_release_loop_controls(&mut panel_ui, app, false);
 }
 
-pub(super) fn draw_release_loop_controls(ui: &mut egui::Ui, app: &mut FlutzDesktopApp) {
+pub fn draw_release_loop_controls(
+    ui: &mut egui::Ui,
+    app: &mut FlutzDesktopApp,
+    show_detection_controls: bool,
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.add_sized([64.0, 20.0], egui::Label::new("Loop"));
@@ -196,6 +200,9 @@ pub(super) fn draw_release_loop_controls(ui: &mut egui::Ui, app: &mut FlutzDeskt
             .changed()
         {
             app.set_loop_end_tick(loop_end_tick);
+        }
+        if show_detection_controls {
+            crate::ui::loop_detection_controls::draw_loop_detection_controls(ui, app);
         }
     });
 }
@@ -393,5 +400,5 @@ pub(super) fn draw_decoded_loop_panel(
         ui.label(app.transport_unit_label());
     });
     panel_ui.add_space(4.0);
-    draw_release_loop_controls(&mut panel_ui, app);
+    draw_release_loop_controls(&mut panel_ui, app, true);
 }

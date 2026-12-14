@@ -1,0 +1,11 @@
+[package]
+name = "nes_apu"
+edition.workspace = true
+publish = false
+description = "NES/Famicom 2A03/2A07 APU: pulse, triangle, noise and DMC channel hardware models."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

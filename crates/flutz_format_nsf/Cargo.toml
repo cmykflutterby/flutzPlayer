@@ -1,0 +1,16 @@
+[package]
+name = "flutz_format_nsf"
+edition.workspace = true
+publish = false
+description = "NSF/NSFe/FNS format registration and the FNS reader/writer for flutzPlayer."
+
+[dependencies]
+nsf_format = { path = "../nsf_format" }
+flutz_formats = { path = "../flutz_formats" }
+flutz_core = { path = "../flutz_core" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

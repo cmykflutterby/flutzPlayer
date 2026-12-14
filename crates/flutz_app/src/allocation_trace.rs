@@ -76,11 +76,12 @@ pub struct AllocationScopeGuard {
 
 impl AllocationScopeGuard {
     pub fn enter(scope: AllocationScope) -> Self {
+        let memory_guard =
+            memory_domain_for_scope(scope).map(crate::memory_runtime::bind_current_thread);
         #[cfg(not(debug_assertions))]
         {
-            let _ = scope;
             Self {
-                _memory_guard: None,
+                _memory_guard: memory_guard,
             }
         }
         #[cfg(debug_assertions)]
@@ -92,8 +93,6 @@ impl AllocationScopeGuard {
                     previous
                 })
                 .unwrap_or(AllocationScope::Unscoped as usize);
-            let memory_guard =
-                memory_domain_for_scope(scope).map(crate::memory_runtime::bind_current_thread);
             Self {
                 previous,
                 _memory_guard: memory_guard,

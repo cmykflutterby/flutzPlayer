@@ -1,0 +1,11 @@
+[package]
+name = "nes_expansion_fds"
+edition.workspace = true
+publish = false
+description = "Famicom Disk System expansion sound hardware model."
+
+[dependencies]
+nes_hardware = { path = "../nes_hardware" }
+
+[lints]
+workspace = true

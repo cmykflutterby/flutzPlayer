@@ -9,15 +9,22 @@ use crate::app::{
 };
 use crate::ui::{apply_dracula_theme, DRACULA_PANEL_FILL, DRACULA_PANEL_STROKE};
 
+mod chiptune_master;
+mod chiptune_mixer;
 mod layout;
 mod mixer;
+mod nsf_panel;
 mod panels;
 mod peq;
 mod status;
 mod transport;
+use chiptune_master::*;
+use chiptune_mixer::*;
 pub use layout::UiRefreshPolicy;
 use layout::*;
 use mixer::*;
+use nsf_panel::*;
+pub use panels::draw_release_loop_controls;
 use panels::*;
 use peq::*;
 use status::*;
@@ -84,7 +91,11 @@ pub fn draw_app(context: &egui::Context, app: &mut FlutzDesktopApp) {
                     .inner_margin(0.0),
             )
             .show(context, |ui| {
-                draw_mixer(ui, app);
+                if app.chiptune_loaded() {
+                    draw_chiptune_mixer(ui, app);
+                } else {
+                    draw_mixer(ui, app);
+                }
             });
     }
 

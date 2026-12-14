@@ -9,8 +9,9 @@ use std::{
 
 pub use flutz_audio_sdl3::{
     AudioCallbackCounters, AudioCallbackStats, AudioDeviceConfig, AudioDeviceDiagnostics,
-    AudioDeviceState, AudioFormatDiagnostics, AudioMemoryHooks, AudioReferenceDiagnostics,
-    AudioRingBuffer, AudioSdlLifecycleStats, RenderAheadState, RenderAheadTarget, UnderrunReport,
+    AudioDeviceFormat, AudioDeviceState, AudioFormatDiagnostics, AudioMemoryHooks,
+    AudioReferenceDiagnostics, AudioRingBuffer, AudioSdlLifecycleStats, RenderAheadState,
+    RenderAheadTarget, UnderrunReport,
 };
 use wasapi::{
     deinitialize, initialize_mta, DeviceEnumerator, Direction, SampleType, ShareMode, StreamMode,
@@ -36,6 +37,20 @@ pub struct WasapiAudioOutput {
 }
 
 impl WasapiAudioOutput {
+    /// Formats the default render device reports; WASAPI exposes its shared-mode mix format.
+    pub fn default_device_formats() -> Result<Vec<AudioDeviceFormat>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        // COM is initialized on a short-lived thread so the caller's apartment is untouched.
+        thread::spawn(move || {
+            let _ = sender.send(query_mix_format());
+        })
+        .join()
+        .map_err(|_| "WASAPI format query thread panicked".to_owned())?;
+        receiver
+            .recv()
+            .map_err(|error| format!("WASAPI format query did not report: {error}"))?
+    }
+
     pub fn open_f32_stream(
         config: AudioDeviceConfig,
         renderer: impl FnMut(&mut [f32]) + Send + 'static,
@@ -554,6 +569,27 @@ fn initialize_wasapi_stream(
         sleep_period,
         _com: com,
     })
+}
+
+fn query_mix_format() -> Result<Vec<AudioDeviceFormat>, String> {
+    initialize_mta()
+        .ok()
+        .map_err(|error| format!("WASAPI COM init failed: {error}"))?;
+    COM_INIT_CALLS.fetch_add(1, Ordering::Relaxed);
+    let _com = ComGuard;
+    let device = DeviceEnumerator::new()
+        .map_err(|error| format!("WASAPI device enumerator failed: {error}"))?
+        .get_default_device(&Direction::Render)
+        .map_err(|error| format!("WASAPI default render device failed: {error}"))?;
+    let mix_format = device
+        .get_iaudioclient()
+        .map_err(|error| format!("WASAPI audio client activation failed: {error}"))?
+        .get_mixformat()
+        .map_err(|error| format!("WASAPI mix format query failed: {error}"))?;
+    Ok(vec![AudioDeviceFormat {
+        sample_rate: mix_format.get_samplespersec(),
+        channels: mix_format.get_nchannels(),
+    }])
 }
 
 fn encode_f32_bytes(samples: &[f32], output: &mut [u8]) {

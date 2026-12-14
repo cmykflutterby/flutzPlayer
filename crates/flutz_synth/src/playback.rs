@@ -27,5 +27,5 @@ pub use midi::{validate_midi_bytes, validate_midi_bytes_with_loop_type, LoadedMi
 pub use soundfont_cache::{
     LoadedSoundFont, SoundFontBytes, SoundFontDataSource, SoundFontRuntimeCache,
     SoundFontRuntimeCacheDebug, SoundFontRuntimeCacheEntryDebug, SoundFontSubsetBytes,
-    SoundFontSubsetSampleRange,
+    SoundFontSubsetSampleRange, SoundFontWorkerMemoryBinder,
 };

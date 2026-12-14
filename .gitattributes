@@ -6,3 +6,5 @@
 /build/linux/appimage/AppRun text eol=lf
 /build/vendor-patches/** -text
 /gh/*.sh text eol=lf
+/crates/nsf_system/examples/nsfplay/** -text
+/crates/nsf_system/examples/mesen/*.patch -text

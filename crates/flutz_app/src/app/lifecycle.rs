@@ -6,7 +6,17 @@ impl FlutzDesktopApp {
         creation_context: &eframe::CreationContext<'_>,
         config: AppStartupConfig,
     ) -> Self {
-        crate::ui::apply_theme(&creation_context.egui_ctx);
+        let media_controls = create_media_controls_backend_for_creation_context(creation_context);
+        Self::new_with_context(&creation_context.egui_ctx, config, media_controls)
+    }
+
+    /// Builds the app against any egui context; probes use this to run without a window.
+    pub fn new_with_context(
+        egui_context: &egui::Context,
+        config: AppStartupConfig,
+        media_controls: Box<dyn MediaControlsBackend>,
+    ) -> Self {
+        crate::ui::apply_theme(egui_context);
         let catalog_soundfonts = match &config.dat_summary {
             DatStartupSummary::Available { soundfonts, .. } => soundfonts.clone(),
             DatStartupSummary::Unavailable(_) => Vec::new(),
@@ -44,10 +54,18 @@ impl FlutzDesktopApp {
             DatStartupSummary::Available { .. } => "Ready".to_owned(),
             DatStartupSummary::Unavailable(message) => message.clone(),
         };
+        let memory_maintenance = crate::memory_runtime::MemoryMaintenanceHandle::spawn(
+            crate::memory_runtime::MEMORY_MAINTENANCE_INTERVAL,
+        );
+        let memory_maintenance_error = memory_maintenance
+            .as_ref()
+            .err()
+            .map(|error| format!("memory maintenance failed to start: {error}"));
         let mut app = Self {
             run_state: AppRunState::Idle,
             release_edit_mode: false,
             release_editor_panels_collapsed: false,
+            chiptune_editor_panels_open: true,
             speaker_volume_popup_open: false,
             final_output_volume_percent: 0.0,
             release_loop_popup_open: false,
@@ -55,6 +73,7 @@ impl FlutzDesktopApp {
             project_title: "Untitled MIDI".to_owned(),
             current_path: None,
             dirty: false,
+            chiptune_meter_levels: Vec::new(),
             transport_position: 0.0,
             loop_enabled: false,
             loop_mode: LoopMode::None,
@@ -64,6 +83,7 @@ impl FlutzDesktopApp {
             master: MasterControls::default(),
             smart_mix: SmartMixControls::default(),
             mixer_fx_expanded: false,
+            chiptune_mixer_open: true,
             soundfonts,
             catalog_soundfonts: catalog_soundfonts.clone(),
             preset_set,
@@ -84,16 +104,13 @@ impl FlutzDesktopApp {
                 config.debug_analyzer,
                 config.debug_render_errors,
             ),
-            media_controls: create_media_controls_backend_for_creation_context(creation_context),
+            media_controls,
             last_media_controls_snapshot: None,
             last_media_controls_timeline_publish: None,
             perf_trace: PerfTrace::new(config.debug_memory),
             latency_trace: LatencyTrace::new(config.debug_latency),
             logged_unmatched_snapshot_strips: BTreeSet::new(),
-            _memory_maintenance: crate::memory_runtime::MemoryMaintenanceHandle::spawn(
-                crate::memory_runtime::MEMORY_MAINTENANCE_INTERVAL,
-            )
-            .ok(),
+            _memory_maintenance: memory_maintenance.ok(),
             realtime_snapshot_buffer: RealtimeMixerSnapshot::default(),
             mixer_edit_buffer: MixerEditSnapshot::default(),
             published_mixer_controls: MixerControlState::default(),
@@ -112,24 +129,42 @@ impl FlutzDesktopApp {
                 metadata_size: preferences.window.metadata_size,
             },
             playlist_window_open: preferences.window.playlist_open,
+            playlist_preferences: preferences.playlist.clone(),
+            chiptune_preferences: preferences.chiptune.clone(),
+            default_playlist_repeat_mode: preferences.playlist.repeat_mode(),
             playlist_file_picker_pending: false,
             playlist_selected_indices: BTreeSet::new(),
             playlist_drag_from: None,
             metadata_popup_open: preferences.window.metadata_open,
             metadata_edit_dirty: false,
             metadata_edit_state: MetadataEditState::default(),
+            chiptune_subsong_metadata: Vec::new(),
+            chiptune_metadata_subsong: 0,
+            chiptune_subsong_setting_edits: BTreeMap::new(),
+            chiptune_analysis_revision: 0,
+            chiptune_project_file: None,
             peq_edit_state: PeqEditState::default(),
             pending_decoded_audio_load: None,
+            pending_loop_detection: None,
+            loop_detection_status: LoopDetectionStatus::Unavailable,
+            content_generation: 0,
+            loop_job_generation: 0,
+            loop_endpoint_edit_generation: 0,
+            ui_waker: None,
             pending_playlist_preload: None,
             ready_playlist_preload: None,
+            playlist_stage_attempt: None,
             last_playback_active: false,
         };
 
-        let repaint_context = creation_context.egui_ctx.clone();
+        let repaint_context = egui_context.clone();
+        app.set_chiptune_open_defaults(preferences.chiptune.open_defaults());
+        app.set_chiptune_loop_defaults(preferences.chiptune.loop_defaults());
         let ui_waker: UiWaker = Arc::new(move || repaint_context.request_repaint());
         app.playback.set_ui_waker(Arc::clone(&ui_waker));
         crate::memory_runtime::set_idle_release_waker(Arc::clone(&ui_waker));
-        app.media_controls.set_command_waker(ui_waker);
+        app.media_controls.set_command_waker(Arc::clone(&ui_waker));
+        app.ui_waker = Some(ui_waker);
 
         if let Some(path) = config.launch_open_path {
             let startup_path = path.clone();
@@ -153,6 +188,10 @@ impl FlutzDesktopApp {
             app.set_preferences_status(warning.status);
         }
 
+        if let Some(error) = memory_maintenance_error {
+            eprintln!("{error}");
+            app.set_status(error);
+        }
         app
     }
 
@@ -166,6 +205,7 @@ impl FlutzDesktopApp {
             playing: self.run_state == AppRunState::Playing,
             seconds_until_track_end: self.seconds_until_track_end(),
             background_work_pending: self.pending_decoded_audio_load.is_some()
+                || self.pending_loop_detection.is_some()
                 || self.pending_playlist_preload.is_some()
                 || self.playlist_file_picker_pending,
             minimized,
@@ -199,10 +239,15 @@ impl eframe::App for FlutzDesktopApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         let _allocation_scope = AllocationScopeGuard::enter(AllocationScope::AppUpdate);
         self.process_playlist_file_picker_pending();
-        self.process_pending_decoded_audio_load();
+        self.process_pending_content_jobs();
         self.process_pending_playlist_preload();
+        if let Err(error) = self.playback.poll_chiptune_analysis() {
+            self.set_status(format!("{error}"));
+        }
         let frame_seconds = context.input(|input| input.unstable_dt);
         self.refresh_realtime_feedback(frame_seconds);
+        self.sync_chiptune_subsong_metadata();
+        self.sync_chiptune_analysis_revision();
         self.maybe_start_playlist_preload();
         self.process_media_control_commands();
         let mut mixer_snapshot = std::mem::take(&mut self.mixer_edit_buffer);
@@ -227,6 +272,9 @@ impl eframe::App for FlutzDesktopApp {
 
 impl Drop for FlutzDesktopApp {
     fn drop(&mut self) {
+        if let Some(pending) = self.pending_loop_detection.take() {
+            pending.cancellation.cancel();
+        }
         self.publish_media_controls_shutdown_snapshot();
         self.media_controls.shutdown();
     }

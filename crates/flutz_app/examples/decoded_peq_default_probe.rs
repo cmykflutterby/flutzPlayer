@@ -1,5 +1,10 @@
-use flutz_app::app::{runtime_decoded_peq_default_for_load, saved_decoded_peq_default_from_current};
-use flutz_peq::{Bandwidth, ChannelLayout, PeqBandConfig, PeqConfig, PeqFilterType, PeqPresetFile, PresetMetadata};
+use flutz_app::app::{
+    runtime_decoded_peq_default_for_load, saved_decoded_peq_default_from_current,
+};
+use flutz_peq::{
+    Bandwidth, ChannelLayout, PeqBandConfig, PeqConfig, PeqFilterType, PeqPresetFile,
+    PresetMetadata,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let edited = PeqPresetFile {

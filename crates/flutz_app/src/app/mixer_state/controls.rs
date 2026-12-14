@@ -25,6 +25,15 @@ impl FlutzDesktopApp {
         self.mixer_fx_expanded = expanded;
     }
 
+    /// The chiptune mixer starts collapsed each app session until the user opens it.
+    pub fn chiptune_mixer_open(&self) -> bool {
+        self.chiptune_mixer_open
+    }
+
+    pub fn set_chiptune_mixer_open(&mut self, open: bool) {
+        self.chiptune_mixer_open = open;
+    }
+
     pub fn selected_soundfont(&mut self) -> &mut usize {
         &mut self.selected_soundfont
     }

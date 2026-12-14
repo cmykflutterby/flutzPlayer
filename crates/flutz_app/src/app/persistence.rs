@@ -27,7 +27,11 @@ impl FlutzDesktopApp {
         }
     }
 
-    pub(super) fn save_project_to_path(&mut self, path: PathBuf) {
+    pub fn save_project_to_path(&mut self, path: PathBuf) {
+        if self.chiptune_loaded() {
+            self.save_chiptune_to_path(path);
+            return;
+        }
         if self
             .loaded_content
             .as_ref()
@@ -86,6 +90,9 @@ impl FlutzDesktopApp {
         let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
             return false;
         };
+        if self.chiptune_loaded() {
+            return extension.eq_ignore_ascii_case("fns");
+        }
         if extension.eq_ignore_ascii_case("fmid") {
             return true;
         }
@@ -98,23 +105,21 @@ impl FlutzDesktopApp {
         })
     }
 
-    pub(super) fn save_decoded_wrapper_to_path(&mut self, path: PathBuf) {
-        match self.build_decoded_wrapper_file() {
-            Ok(wrapper) => match write_flutz_wrapper(&wrapper) {
-                Ok(bytes) => match std::fs::write(&path, bytes) {
+    pub(super) fn save_chiptune_to_path(&mut self, path: PathBuf) {
+        if !path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("fns"))
+        {
+            self.set_status("Chiptune projects must be saved as .fns files");
+            return;
+        }
+        match self.build_chiptune_fns_file() {
+            Ok(file) => match flutz_format_nsf::write_fns(&file) {
+                Ok(bytes) => match fs::write(&path, bytes) {
                     Ok(()) => {
-                        if let Some(content) = &mut self.loaded_content {
-                            let decoded_source_path = content.decoded_source_path.clone();
-                            let decoded_source_bytes = content.decoded_source_bytes.clone();
-                            content.kind = ContentKind::DecodedAudioWrapper;
-                            content.decoded_wrapper = Some(wrapper);
-                            content.decoded_source_path = decoded_source_path;
-                            content.decoded_source_bytes = decoded_source_bytes;
-                        }
                         self.current_path = Some(path.display().to_string());
-                        if !self.metadata_edit_state.project_name.trim().is_empty() {
-                            self.project_title = self.metadata_edit_state.project_name.clone();
-                        }
+                        self.chiptune_project_file = Some(file);
                         self.dirty = false;
                         self.metadata_edit_dirty = false;
                         self.set_status(format!("Saved {}", path.display()));
@@ -123,6 +128,159 @@ impl FlutzDesktopApp {
                         self.set_status(format!("failed to write {}: {error}", path.display()))
                     }
                 },
+                Err(error) => self.set_status(format!("{error}")),
+            },
+            Err(error) => self.set_status(format!("{error}")),
+        }
+    }
+
+    fn build_chiptune_fns_file(&mut self) -> Result<flutz_format_nsf::FnsFile> {
+        let mut file = self
+            .chiptune_project_file
+            .clone()
+            .ok_or_else(|| FlutzError::InvalidInput("chiptune source is unavailable".to_owned()))?;
+        let source_filename = file.source.original_filename.clone();
+        let songs = self
+            .chiptune_transport_metadata()
+            .map(|metadata| metadata.songs)
+            .ok_or_else(|| FlutzError::InvalidInput("no chiptune is loaded".to_owned()))?;
+
+        if self.chiptune_subsong_metadata.len() != usize::from(songs) {
+            self.chiptune_subsong_metadata = self
+                .playback
+                .chiptune_subsong_metadata()?
+                .iter()
+                .enumerate()
+                .map(|(index, metadata)| {
+                    MetadataEditState::from_track_metadata(
+                        metadata,
+                        format!("Song {}", index + 1),
+                        source_filename.clone(),
+                    )
+                })
+                .collect();
+        }
+        let current = usize::from(self.chiptune_metadata_subsong);
+        if let Some(metadata) = self.chiptune_subsong_metadata.get_mut(current) {
+            metadata.clone_from(&self.metadata_edit_state);
+        }
+
+        let mut track_metadata = Vec::with_capacity(self.chiptune_subsong_metadata.len());
+        for (index, metadata) in self.chiptune_subsong_metadata.iter().enumerate() {
+            track_metadata
+                .push(metadata.to_track_metadata(&format!("Song {}", index + 1), &source_filename));
+        }
+
+        if file.metadata == TrackMetadata::default() {
+            if let Some(first) = track_metadata.first() {
+                file.metadata.clone_from(first);
+                file.metadata.project_name.clear();
+                file.metadata.artist.clear();
+                file.metadata.track_number.clear();
+                file.metadata.track_total.clear();
+            }
+        }
+        for (index, metadata) in track_metadata.into_iter().enumerate() {
+            let subsong_index = index as u64;
+            let record = if let Some(record) = file
+                .subsongs
+                .iter_mut()
+                .find(|record| record.subsong_index == subsong_index)
+            {
+                record
+            } else {
+                file.subsongs.push(flutz_format_nsf::SubsongRecord {
+                    subsong_index,
+                    ..flutz_format_nsf::SubsongRecord::default()
+                });
+                file.subsongs
+                    .last_mut()
+                    .expect("subsong record was just inserted")
+            };
+            record.metadata = metadata;
+        }
+        for (&subsong_index, edits) in &self.chiptune_subsong_setting_edits {
+            let record = if let Some(record) = file
+                .subsongs
+                .iter_mut()
+                .find(|record| record.subsong_index == u64::from(subsong_index))
+            {
+                record
+            } else {
+                file.subsongs.push(flutz_format_nsf::SubsongRecord {
+                    subsong_index: u64::from(subsong_index),
+                    ..flutz_format_nsf::SubsongRecord::default()
+                });
+                file.subsongs
+                    .last_mut()
+                    .expect("subsong record was just inserted")
+            };
+            if let Some(mode) = edits.render_mode {
+                record.render_mode = flutz_format_nsf::RawEnum(match mode {
+                    flutz_chiptune::RenderMode::Authentic => 1,
+                    flutz_chiptune::RenderMode::Enhanced => 2,
+                });
+            }
+            if let Some(region) = edits.region {
+                record.region = flutz_format_nsf::RawEnum(match region {
+                    flutz_chiptune::Region::Ntsc => 1,
+                    flutz_chiptune::Region::Pal => 2,
+                });
+            }
+            if let Some(board) = edits.board {
+                record.filter_profile = flutz_format_nsf::RawEnum(match board {
+                    flutz_chiptune::BoardProfile::Famicom => 1,
+                    flutz_chiptune::BoardProfile::Nes001 => 2,
+                    flutz_chiptune::BoardProfile::Raw => 3,
+                });
+            }
+        }
+        self.playback.update_chiptune_fns_settings(
+            &mut file,
+            self.chiptune_loop_defaults().silence_timeout_ms,
+        )?;
+        Ok(file)
+    }
+
+    pub(super) fn save_decoded_wrapper_to_path(&mut self, path: PathBuf) {
+        match self.build_decoded_wrapper_file() {
+            Ok(mut wrapper) => match write_flutz_wrapper_with_report(&wrapper) {
+                Ok(report) => {
+                    if !report.warnings.is_empty() {
+                        if let Some(list) = wrapper.loop_pairs.as_mut() {
+                            list.selected_index = None;
+                        }
+                    }
+                    let warning = wrapper_warning_status(&report.warnings);
+                    match std::fs::write(&path, report.bytes) {
+                        Ok(()) => {
+                            if let Some(content) = &mut self.loaded_content {
+                                let decoded_source_path = content.decoded_source_path.clone();
+                                let decoded_source_bytes = content.decoded_source_bytes.clone();
+                                content.kind = ContentKind::DecodedAudioWrapper;
+                                content.decoded_wrapper = Some(wrapper);
+                                content.decoded_source_path = decoded_source_path;
+                                content.decoded_source_bytes = decoded_source_bytes;
+                            }
+                            self.current_path = Some(path.display().to_string());
+                            if !self.metadata_edit_state.project_name.trim().is_empty() {
+                                self.project_title = self.metadata_edit_state.project_name.clone();
+                            }
+                            self.dirty = false;
+                            self.metadata_edit_dirty = false;
+                            self.set_status(match warning {
+                                Some(warning) => format!(
+                                    "Saved {}. Loop-pair selection was cleared: {warning}",
+                                    path.display()
+                                ),
+                                None => format!("Saved {}", path.display()),
+                            });
+                        }
+                        Err(error) => {
+                            self.set_status(format!("failed to write {}: {error}", path.display()))
+                        }
+                    }
+                }
                 Err(error) => self.set_status(format!("{error}")),
             },
             Err(error) => self.set_status(format!("{error}")),
@@ -325,6 +483,16 @@ pub(super) fn default_fmid_file_name(project_title: &str) -> String {
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(trimmed_title);
     format!("{}.fmid", stem.trim_end_matches('.'))
+}
+
+pub(super) fn default_fns_file_name(project_title: &str) -> String {
+    let trimmed_title = project_title.trim();
+    let stem = Path::new(trimmed_title)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(trimmed_title);
+    format!("{}.fns", stem.trim_end_matches('.'))
 }
 
 pub(super) fn default_wrapped_audio_file_name(project_title: &str, extension: &str) -> String {
