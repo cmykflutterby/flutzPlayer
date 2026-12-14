@@ -1,6 +1,7 @@
 _local
 .vagrant
 .cargo
+target
 vendor
 Cargo.lock
 drops
